@@ -1,7 +1,8 @@
 // Libraries
 const assert = require('assert');
 
-// Runs outdated against this project itself, on the real registry
+// Runs outdated against this project itself, on the real registry. It installs
+// nothing, so it needs no Socket, and a CI runner has none.
 describe('outdated command (live)', function () {
   this.timeout(30000);
 
@@ -10,7 +11,7 @@ describe('outdated command (live)', function () {
 
   before(async function () {
     library = new (require('../dist/index.js'))();
-    result = await library.process({ _: ['outdated'], noPrompt: true });
+    result = await library.process({ _: ['outdated'], noPrompt: true, force: true });
   });
 
   it('should return a result object', () => {
