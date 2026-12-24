@@ -1,6 +1,7 @@
 const assert = require('assert');
 const path = require('path');
 const jetpack = require('fs-jetpack');
+const { createWorld } = require('./fixtures/world');
 
 describe('CLI routing', () => {
   // Re-implement resolveCommand from cli.js so we can unit test it
@@ -133,6 +134,33 @@ describe('CLI routing', () => {
   describe('default command', () => {
     it('should default to version when no args or flags', () => {
       assert.equal(resolveCommand({ _: [] }), 'version');
+    });
+  });
+
+  describe('-C before and after the npm word', function () {
+    this.timeout(60000);
+
+    let world;
+
+    before(() => {
+      const manifest = { name: 'project', version: '1.0.0' };
+      world = createWorld({ files: { 'package.json': manifest, 'sub/package.json': { ...manifest, name: 'sub' } } });
+    });
+
+    after(() => world.remove());
+
+    // `npm prefix` answers with the folder npm works in
+    async function assertWorksInSub(args) {
+      const result = await world.npu(args);
+      assert.ok(result.stdout.split(/\r?\n/).includes(path.join(world.project, 'sub')), result.combined);
+    }
+
+    it('should leave a -C typed for npm to npm alone', async () => {
+      await assertWorksInSub(['--force', 'npm', '-C', 'sub', 'prefix']);
+    });
+
+    it('should run npm in the folder of npu\'s own -C', async () => {
+      await assertWorksInSub(['-C', 'sub', '--force', 'npm', 'prefix']);
     });
   });
 

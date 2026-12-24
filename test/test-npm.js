@@ -1,6 +1,8 @@
 const assert = require('assert');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { startRegistry } = require('./fixtures/registry');
+const { createWorld } = require('./fixtures/world');
 
 const ROOT = path.join(__dirname, '..');
 const BIN = path.join(ROOT, 'bin', 'node-power-user');
@@ -50,5 +52,26 @@ describe('commands/npm (sfw-wrapped passthrough, end-to-end via bin)', function 
     const result = runNpu(['npm']);
     assert.notStrictEqual(result.status, 0);
     assert.match(result.combined, /Usage: npu \[--force\] npm/);
+  });
+
+  describe('for a program that reads its output', () => {
+    let registry;
+    let world;
+
+    before(async () => {
+      registry = await startRegistry();
+      world = createWorld({ registry, files: registry.project({ dep: '1.0.0' }) });
+    });
+
+    after(async () => {
+      world.remove();
+      await registry.close();
+    });
+
+    it('should keep npm\'s JSON alone on stdout', async () => {
+      const result = await world.npu(['--force', 'npm', 'install', '--json']);
+      assert.strictEqual(result.status, 0, result.combined);
+      assert.doesNotThrow(() => JSON.parse(result.stdout), result.stdout);
+    });
   });
 });

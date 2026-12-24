@@ -1,8 +1,7 @@
 // Libraries
-const logger = new (require('../lib/logger'))('node-power-user');
+const logger = new (require('../lib/logger'))('node-power-user', { stderr: true });
 const socket = require('../lib/socket');
 const npxArgs = require('../lib/npx-args');
-const npm = require('../lib/npm');
 
 // Tokens that select the install command (positional + flag aliases)
 const INSTALL_TOKENS = ['install', 'i', '--install', '-i'];
@@ -19,29 +18,12 @@ module.exports = async function (options) {
   ];
   const { childArgs, force } = npxArgs.parsePassthroughArgs(raw, INSTALL_TOKENS);
 
-  // Non-flag tokens = the packages being installed (empty = full-tree install)
-  const packages = childArgs.filter((arg) => !arg.startsWith('-'));
-  const isGlobal = childArgs.includes('-g') || childArgs.includes('--global');
-
-  // When installing specific packages with a version/tag (e.g. @latest, @^2.0.0),
-  // remove existing node_modules copies first so npm actually re-fetches them
-  // instead of reporting "up to date" with a stale cached version.
-  if (packages.length > 0 && !isGlobal) {
-    const names = [];
-
-    for (const pkg of packages) {
-      // For scoped packages like @scope/name@version, skip the leading @
-      const searchFrom = pkg.startsWith('@') ? 1 : 0;
-      const versionIdx = pkg.indexOf('@', searchFrom);
-      if (versionIdx <= 0) {
-        continue;
-      }
-
-      names.push(pkg.substring(0, versionIdx));
-    }
-
-    npm.removeInstalledCopies(names);
-  }
+  // The packages typed with a version or tag (e.g. @latest, @^2.0.0): npm
+  // re-fetches one only where no old copy stands. A path such as
+  // ../@scope/name, or ..\@scope\name on Windows, is no package name.
+  const replace = childArgs
+    .map((arg) => arg.match(/^((?:@[^/\\@]+\/)?[^/\\@.-][^/\\@]*)@/)?.[1])
+    .filter(Boolean);
 
   const command = `npm install ${npxArgs.quoteArgs(childArgs)}`.trim();
 
@@ -53,8 +35,13 @@ module.exports = async function (options) {
 
   // Wrap with Socket Firewall
   try {
-    await socket.wrap('npm', ['install', ...childArgs], { force });
+    await socket.wrap('npm', ['install', ...childArgs], { force, replace });
   } catch (e) {
+    // npm never started: cli.js prints why
+    if (!e.reason) {
+      throw e;
+    }
+
     process.exitCode = e.code || 1;
 
     if (e.reason === 'sfw-blocked') {

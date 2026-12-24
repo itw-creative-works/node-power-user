@@ -276,44 +276,62 @@ describe('lib/npm', () => {
   });
 
   // ═══════════════════════════════════════════════════════════════════
-  //  removeInstalledCopies
+  //  setAside
   // ═══════════════════════════════════════════════════════════════════
-  describe('removeInstalledCopies', () => {
-    it('should remove specified package directories', () => {
+  describe('setAside', () => {
+    // Two installed copies, `a` and `@scope/c`, beside one that is not named
+    function writeCopies(tmp) {
+      jetpack.write(path.join(tmp, 'node_modules/a/package.json'), { version: '1.0.0' });
+      jetpack.write(path.join(tmp, 'node_modules/b/package.json'), { version: '2.0.0' });
+      jetpack.write(path.join(tmp, 'node_modules/@scope/c/lib/index.js'), 'the old content');
+    }
+
+    // The folder of the copies that stepped aside
+    function findAside(tmp) {
+      return jetpack.find(tmp, { matching: '.npu-aside*', files: false, directories: true });
+    }
+
+    it('should take the named copies away, and bring each back after a failure', () => {
       const tmp = createTmpDir();
       try {
-        jetpack.write(path.join(tmp, 'node_modules/lodash/package.json'), { version: '4.17.21' });
-        assert.ok(jetpack.exists(path.join(tmp, 'node_modules/lodash')));
-
-        npm.removeInstalledCopies(['lodash'], tmp);
-        assert.equal(jetpack.exists(path.join(tmp, 'node_modules/lodash')), false);
-      } finally {
-        jetpack.remove(tmp);
-      }
-    });
-
-    it('should remove multiple packages', () => {
-      const tmp = createTmpDir();
-      try {
-        jetpack.write(path.join(tmp, 'node_modules/a/package.json'), { version: '1.0.0' });
-        jetpack.write(path.join(tmp, 'node_modules/b/package.json'), { version: '2.0.0' });
-        jetpack.write(path.join(tmp, 'node_modules/c/package.json'), { version: '3.0.0' });
-
-        npm.removeInstalledCopies(['a', 'c'], tmp);
+        writeCopies(tmp);
+        const settle = npm.setAside(['a', '@scope/c'], tmp);
         assert.equal(jetpack.exists(path.join(tmp, 'node_modules/a')), false);
         assert.ok(jetpack.exists(path.join(tmp, 'node_modules/b')));
-        assert.equal(jetpack.exists(path.join(tmp, 'node_modules/c')), false);
+        assert.equal(jetpack.exists(path.join(tmp, 'node_modules/@scope/c')), false);
+
+        // What a failed install left behind
+        jetpack.write(path.join(tmp, 'node_modules/a/half.js'), 'half');
+        settle(false);
+        assert.deepEqual(jetpack.list(path.join(tmp, 'node_modules/a')), ['package.json']);
+        assert.deepEqual(jetpack.read(path.join(tmp, 'node_modules/a/package.json'), 'json'), { version: '1.0.0' });
+        assert.equal(jetpack.read(path.join(tmp, 'node_modules/@scope/c/lib/index.js')), 'the old content');
+        assert.deepEqual(findAside(tmp), []);
       } finally {
         jetpack.remove(tmp);
       }
     });
 
-    it('should not throw when package does not exist', () => {
+    it('should bring back only a copy with nothing in its place after a success', () => {
       const tmp = createTmpDir();
       try {
-        assert.doesNotThrow(() => {
-          npm.removeInstalledCopies(['nonexistent'], tmp);
-        });
+        writeCopies(tmp);
+        const settle = npm.setAside(['a', '@scope/c'], tmp);
+        jetpack.write(path.join(tmp, 'node_modules/a/package.json'), { version: '1.1.0' });
+        settle(true);
+        assert.deepEqual(jetpack.read(path.join(tmp, 'node_modules/a/package.json'), 'json'), { version: '1.1.0' });
+        assert.equal(jetpack.read(path.join(tmp, 'node_modules/@scope/c/lib/index.js')), 'the old content');
+        assert.deepEqual(findAside(tmp), []);
+      } finally {
+        jetpack.remove(tmp);
+      }
+    });
+
+    it('should pass over a package that is not installed', () => {
+      const tmp = createTmpDir();
+      try {
+        npm.setAside(['nonexistent'], tmp)(false);
+        assert.equal(jetpack.exists(path.join(tmp, 'node_modules/nonexistent')), false);
       } finally {
         jetpack.remove(tmp);
       }

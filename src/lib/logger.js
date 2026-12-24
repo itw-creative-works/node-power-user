@@ -1,12 +1,13 @@
 // Libraries
 const chalk = require('chalk').default;
 
-// Logger class
-function Logger(name) {
+// Logger class; stderr sends every line there, so stdout stays the child's alone
+function Logger(name, options) {
   const self = this;
 
   // Properties
   self.name = name;
+  self.stderr = options?.stderr;
 }
 
 // Loop through log, error, warn, and info and make methods that log to console with the name and time [xx:xx:xx] name: message
@@ -45,7 +46,7 @@ function Logger(name) {
     })];
 
     // Log
-    console[method].apply(console, args);
+    console[this.stderr ? 'error' : method].apply(console, args);
   };
 });
 

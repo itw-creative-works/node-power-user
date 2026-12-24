@@ -32,7 +32,8 @@ npm i -g node-power-user
 ```
 
 ## 🦄 Features
-* Clean and reinstall your node project
+* Clean your node project
+* Install only npm releases at least 7 days old, checked by Socket, on your machine and in CI
 * Easily bump your NPM project's version without opening an editor
 
 ## 📘 Example Setup
@@ -41,7 +42,7 @@ After installing via NPM, you can use the CLI with the `npu` command.
 <!-- ## 💻 Example CLI Usage
 Note: you may have to run cli commands with `npx npu <command>` if you install this package locally.
   * `npu -v`: Check version of node-power-user.
-  * `npu clean`: Clean your node project (runs `rm -fr node_modules && rm -fr package-lock.json && npm cache clean --force && npm install && npm rb`).
+  * `npu clean`: Clean your node project (runs `rm -rf node_modules && rm -rf package-lock.json && npm cache clean --force`).
   * `npu bump`: Bump your project's version.
     * `npu bump patch`: Bump the last number
     * `npu bump minor`: Bump the middle number
@@ -62,7 +63,7 @@ npu bump <level>
 * `npu bump major`: Bump the first number
 
 ### Clean Project
-Clean your node project (runs `rm -fr node_modules && rm -fr package-lock.json && npm cache clean --force && npm install && npm rb`).
+Clean your node project (runs `rm -rf node_modules && rm -rf package-lock.json && npm cache clean --force`). It installs nothing: run `npu install` after it.
 ```shell
 npu clean
 ```
@@ -89,9 +90,32 @@ npu i <package> --save-dev --legacy-peer-deps
 npm install -g sfw
 ```
 
-Use `--force` (before the command) to bypass Socket protection (not recommended):
+Use `--force` (before the command) to bypass Socket protection (not recommended). The 7 day wait stays:
 ```shell
 npu --force i <package>
+```
+
+* `npu i <package>@<version>` moves the installed copy aside, and puts it back when npm or Socket refuses the new one.
+* npu's own lines go to stderr, so `npu npm install --json` prints npm's JSON alone on stdout.
+
+### The 7 day wait
+* A bad release is mostly found within days. So `npu install`, `npu npm`, `npu npx` and `npu out` take only releases at least 7 days old, for the packages you ask for and for all they bring along.
+* **The list.** The packages in [`src/lib/exempt.json`](src/lib/exempt.json) go in at once, since they are our own. What they bring along still waits.
+* **The lock file.** `npm ci`, and `npm install` in a folder with no `node_modules`, install what the lock names. So npu reads the age of each release in it first, and stops before npm starts when one is too young. It names the release and the day it is old enough.
+* **An older npm.** The list needs npm 11.17 or newer. On an older one the wait holds for the packages on the list too, and npu says so. The way out is `npm install -g npm@11`.
+* **The ways out of a wait.** Type an age on the one command, or name the package in the project's `.npmrc`, which counts in CI too:
+```shell
+npu i <package> --min-release-age=0
+```
+```ini
+min-release-age-exclude[]=<package>
+```
+* **In GitHub Actions.** Add npu's action once, after Node is set up. It brings Socket Firewall and installs no npm package.
+* Then start any command with `node "$NPU_AGE"`. It runs with the wait set, through Socket, and nothing it sets outlives it:
+```yaml
+- uses: itw-creative-works/node-power-user@v2.4.0
+- run: node "$NPU_AGE" npm ci
+  shell: bash
 ```
 
 ### Run Packages (npx)
@@ -139,7 +163,11 @@ npu out --min-age 0   # disable age filtering — update everything
 npu out --force       # bypass Socket protection
 ```
 
-The table includes a **Released** column showing when each package's latest version was published and how many days ago. Packages published less than `--min-age` days ago (default: 7) are flagged with ⚠ and **automatically skipped** during updates — unless that version is already installed. This protects against supply chain attacks that target brand-new releases.
+The table includes a **Released** column showing when each package's latest version was published and how many days ago. Packages published less than `--min-age` days ago (default: 7) are flagged with ⚠ and **automatically skipped** during updates. This protects against supply chain attacks that target brand-new releases.
+
+* A package that skips [the 7 day wait](#the-7-day-wait) is never skipped here. On an npm older than 11.17 none skips it.
+* An update reads the age of the version it would install, which may not be the newest one.
+* An age typed with `--min-age` reaches npm too, so it also holds for what the updates bring along. `--min-release-age` is the same flag.
 
 Every run starts with an integrity check: npu compares what `node_modules/.package-lock.json` claims is installed against the packages physically on disk — including transitive deps the table can't show. Desynced copies (stale or partially-extracted installs, typically left behind by an interrupted or Socket-blocked install) make npm silently no-op (`npm install` trusts the lockfile over the disk), so npu warns about them and offers to heal.
 
@@ -148,7 +176,8 @@ When problems are found, the menu offers context-aware actions:
 - **Sync** — when `node_modules` is *behind* `package.json`, installs packages to match what `package.json` declares.
 - **Reconcile** — when `node_modules` is *ahead* of `package.json`, updates `package.json` to match installed versions. Strictly ahead-only — it never downgrades `package.json` to match a stale install.
 
-Installs remove the targeted `node_modules` copies first so npm actually re-fetches them (instead of trusting a stale lockfile and reporting "up to date"), then npu verifies the new versions physically landed in `node_modules`. If an install fails or Socket blocks it, both `package.json` and `package-lock.json` are restored — npu never leaves the lockfile advanced past the files on disk.
+* Installs move the targeted `node_modules` copies aside first, so npm actually re-fetches them (instead of trusting a stale lockfile and reporting "up to date"). Then npu verifies the new versions physically landed in `node_modules`.
+* If an install fails, or npm or Socket refuses it, the copies, `package.json` and `package-lock.json` all come back. npu never leaves the lockfile advanced past the files on disk.
 
 ### List Packages
 List all packages in your project.
@@ -181,7 +210,7 @@ npu wait <ms>
 ```
 
 ### Global flags
-  * `-C <dir>`, `--cwd <dir>`: Run as if invoked from `<dir>` (e.g. `npu -C /path/to/project out`)
+  * `-C <dir>`, `--cwd <dir>`: Run as if invoked from `<dir>` (e.g. `npu -C /path/to/project out`). With `install`, `npm` and `npx` it goes before that word: a `-C` after it is npm's own
   * `--debug`: Log the commands and flags before they are executed
 
 ## 🛠️ Development

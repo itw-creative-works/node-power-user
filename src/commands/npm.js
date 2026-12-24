@@ -1,5 +1,5 @@
 // Libraries
-const logger = new (require('../lib/logger'))('node-power-user');
+const logger = new (require('../lib/logger'))('node-power-user', { stderr: true });
 const socket = require('../lib/socket');
 const npxArgs = require('../lib/npx-args');
 
@@ -36,6 +36,11 @@ module.exports = async function (options) {
   try {
     await socket.wrap('npm', childArgs, { force });
   } catch (e) {
+    // npm never started: cli.js prints why
+    if (!e.reason) {
+      throw e;
+    }
+
     process.exitCode = e.code || 1;
     logger.log('');
 

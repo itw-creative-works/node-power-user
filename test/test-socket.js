@@ -4,6 +4,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
+const { createWorld, holdsWait } = require('./fixtures/world');
 
 describe('lib/socket (Socket Firewall wrapper)', () => {
   let socket;
@@ -252,6 +253,23 @@ describe('lib/socket (Socket Firewall wrapper)', () => {
       }
       await socket.wrap('node', ['-e', writeArgv, ...args]);
       assert.deepStrictEqual(JSON.parse(fs.readFileSync(out, 'utf8')), args);
+    });
+  });
+
+  describe('npu install without --force', function () {
+    this.timeout(60000);
+
+    it('should hand sfw the wait in its environment', async () => {
+      const world = createWorld({ files: { 'package.json': { name: 'project', version: '1.0.0' } } });
+      try {
+        const calls = world.standIn('bin', 'sfw');
+        const result = await world.npu(['install']);
+        const install = calls().find(({ args }) => args.includes('install'));
+        assert.ok(install, `sfw got no install:\n${result.combined}`);
+        assert.ok(holdsWait(install.env), 'no wait in the environment');
+      } finally {
+        world.remove();
+      }
     });
   });
 

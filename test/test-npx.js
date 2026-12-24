@@ -1,6 +1,7 @@
 const assert = require('assert');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { createWorld } = require('./fixtures/world');
 const pkg = require('../package.json');
 
 const ROOT = path.join(__dirname, '..');
@@ -44,6 +45,19 @@ describe('commands/npx (end-to-end via bin)', function () {
       // deterministic; we only assert the fast path was not taken)
       const result = runNpu(['--force', 'npx', '--package=mocha', 'mocha', '--version']);
       assert.doesNotMatch(result.combined, /installed locally/);
+    });
+
+    it('should run a local tool with no age in its environment', async () => {
+      const world = createWorld({ files: { 'package.json': { name: 'project', version: '1.0.0' } } });
+      try {
+        const calls = world.standIn(path.join('project', 'node_modules', '.bin'), 'local-tool');
+        const result = await world.npu(['npx', 'local-tool']);
+        assert.strictEqual(calls().length, 1, result.combined);
+        const ages = Object.keys(calls()[0].env).filter((key) => /^npm_config_(min_release_age|before)/i.test(key));
+        assert.deepStrictEqual(ages, []);
+      } finally {
+        world.remove();
+      }
     });
   });
 

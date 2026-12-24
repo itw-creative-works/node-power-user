@@ -1,6 +1,6 @@
 // Libraries
 const childProcess = require('child_process');
-const jetpack = require('fs-jetpack');
+const fs = require('fs');
 const path = require('path');
 const { quoteArg } = require('./npx-args');
 
@@ -21,7 +21,7 @@ function resolveWindowsBin(bin, env) {
   for (const dir of envValue(env, 'PATH').split(';')) {
     for (const ext of exts) {
       const file = path.join(dir, `${bin}${ext}`);
-      if (dir && jetpack.exists(file) === 'file') {
+      if (dir && fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
         return file;
       }
     }
@@ -54,8 +54,25 @@ function spawn(bin, args, options, platform = process.platform) {
   });
 }
 
+// Whether npu's stdin is a file (`npu npx tool < input.txt`); a closed fd 0 is not
+function stdinIsFile() {
+  try {
+    return fs.fstatSync(0).isFile();
+  } catch (e) {
+    return false;
+  }
+}
+
+// The stdin of a child run through sfw, which waits for it to close: npu's own
+// only when that is a terminal or a redirected file. A pipe may never close, as
+// Git Bash's mintty gives.
+function childStdin() {
+  return process.stdin.isTTY || stdinIsFile() ? 'inherit' : 'ignore';
+}
+
 // Export
 module.exports = {
   cmdArg,
+  childStdin,
   spawn,
 };

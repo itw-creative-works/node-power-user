@@ -2,28 +2,53 @@
 const jetpack = require('fs-jetpack');
 const path = require('path');
 const version = require('wonderful-version');
+const { EXEMPT, isExempt } = require('./age');
 
-// Remove installed node_modules copies for the given package names so npm
-// actually re-fetches them. npm trusts the hidden lockfile
-// (node_modules/.package-lock.json) over the physical files — if the lockfile
-// already records the requested version, `npm install pkg@version` reports
-// "up to date" without installing anything, even when the physical copy is
-// stale. Deleting the copy forces npm to reify it from the registry/cache.
-function removeInstalledCopies(names, cwd) {
-  const base = cwd || process.cwd();
+// Move the installed copies of these packages into a dot folder, which npm does
+// not look into, until settle(succeeded) ends the install. Over a copy that
+// stands, npm trusts its hidden lockfile and calls even a stale one "up to date".
+function setAside(names, dir) {
+  const modules = path.join(dir, 'node_modules');
+  const aside = path.join(modules, '.npu-aside');
+  const installed = [...new Set(names)].filter((name) => jetpack.exists(path.join(modules, name)));
+  const moved = [];
 
-  for (const name of names) {
-    const pkgDir = path.join(base, 'node_modules', name);
-
-    if (jetpack.exists(pkgDir)) {
-      jetpack.remove(pkgDir);
-    }
+  if (installed.length === 0) {
+    return () => {};
   }
+
+  // npm may end well and install nothing (--dry-run, a dropped optional
+  // package), so a copy with nothing in its place goes back then too
+  function settle(succeeded) {
+    for (const name of moved) {
+      const home = path.join(modules, name);
+
+      if (!succeeded || !jetpack.exists(home)) {
+        jetpack.remove(home);
+        jetpack.move(path.join(aside, name), home);
+      }
+    }
+    jetpack.remove(aside);
+  }
+
+  // A run that was killed left its copies there
+  jetpack.remove(aside);
+
+  try {
+    for (const name of installed) {
+      jetpack.move(path.join(modules, name), path.join(aside, name));
+      moved.push(name);
+    }
+  } catch (e) {
+    settle(false);
+    throw e;
+  }
+
+  return settle;
 }
 
 // Remove node_modules entries by their lockfile location (e.g.
-// "node_modules/mocha/node_modules/brace-expansion") — unlike
-// removeInstalledCopies, this handles nested copies.
+// "node_modules/mocha/node_modules/brace-expansion"), nested copies included
 function removeLocations(locations, cwd) {
   const base = cwd || process.cwd();
 
@@ -93,10 +118,25 @@ function verifyInstalled(expected, cwd) {
   return mismatches;
 }
 
+// Whether a package's release is under minAge days old and not exempt from the wait
+function isRecent(pkg, minAge, exempt) {
+  return pkg.daysSincePublish != null && pkg.daysSincePublish < minAge && !isExempt(pkg.name, exempt);
+}
+
+// The names `npu out` skips for their age: a recent release that these upgrades
+// name. One that is installed already too, since npm refuses it all the same.
+function tooNew(packages, upgrades, minAge, exempt = EXEMPT) {
+  return [...packages.values()]
+    .filter((pkg) => upgrades[pkg.name] && isRecent(pkg, minAge, exempt))
+    .map((pkg) => pkg.name);
+}
+
 // Export
 module.exports = {
-  removeInstalledCopies,
+  setAside,
   removeLocations,
   findDesynced,
   verifyInstalled,
+  isRecent,
+  tooNew,
 };

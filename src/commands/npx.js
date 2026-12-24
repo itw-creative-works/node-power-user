@@ -1,5 +1,5 @@
 // Libraries
-const logger = new (require('../lib/logger'))('node-power-user');
+const logger = new (require('../lib/logger'))('node-power-user', { stderr: true });
 const chalk = require('chalk').default;
 const socket = require('../lib/socket');
 const npxArgs = require('../lib/npx-args');
@@ -36,7 +36,7 @@ module.exports = async function (options) {
   // (--package still downloads even without a positional, so it stays wrapped.)
   if (!binaryName && !npxArgs.forcesDownload(childArgs)) {
     try {
-      await socket.wrap('npx', childArgs, { force: true });
+      await socket.wrap('npx', childArgs, { plain: true });
     } catch (e) {
       process.exitCode = e.code || 1;
     }
@@ -62,10 +62,15 @@ module.exports = async function (options) {
   // Log
   logger.log(`Running: ${logger.format.cyan(command)}`);
 
-  // Wrap with Socket Firewall (plain run for local binaries / --force)
+  // Wrap with Socket Firewall (plain run for local binaries)
   try {
-    await socket.wrap('npx', childArgs, { force: force || isLocal });
+    await socket.wrap('npx', childArgs, { force, plain: isLocal });
   } catch (e) {
+    // npx never started: cli.js prints why
+    if (!e.reason) {
+      throw e;
+    }
+
     process.exitCode = e.code || 1;
     logger.log('');
 

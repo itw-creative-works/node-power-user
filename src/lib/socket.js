@@ -1,17 +1,9 @@
 // Libraries
-const fs = require('fs');
 const { execute } = require('node-powertools');
-const { spawn } = require('./spawn');
-const logger = new (require('./logger'))('node-power-user');
-
-// Whether npu's stdin is a file (`npu npx tool < input.txt`); a closed fd 0 is not
-function stdinIsFile() {
-  try {
-    return fs.fstatSync(0).isFile();
-  } catch (e) {
-    return false;
-  }
-}
+const { hold } = require('./age');
+const { setAside } = require('./npm');
+const { childStdin, spawn } = require('./spawn');
+const logger = new (require('./logger'))('node-power-user', { stderr: true });
 
 // Check if sfw (Socket Firewall) is installed
 let _sfwVersion = undefined;
@@ -67,55 +59,78 @@ function isBlockOutput(output) {
   return BLOCK_MARKERS.some((marker) => marker.test(output || ''));
 }
 
-// Wrap a bin and its args with sfw if available; force (or no sfw) runs it
-// plain, output streaming live, each arg reaching the child as written. A
-// non-zero exit throws with err.reason 'sfw-blocked' or 'command-failed', and
-// err.code the exit code.
+// Run a bin and its args, output streaming live, each arg reaching the child
+// as written. It goes through sfw and holds the wait; force drops sfw alone,
+// plain (a run that downloads nothing) both. A failed run throws err.code and
+// err.reason, 'sfw-blocked' or 'command-failed'; a stop before it, neither.
 async function wrap(bin, args, options) {
-  options = options || {};
+  const { force, plain, replace } = options || {};
 
-  const wrapped = !options.force && await isFirewallAvailable();
+  const { env, note, stop, dir, days } = plain ? {} : await hold({ bin, args, cwd: process.cwd() });
+
+  if (stop) {
+    throw new Error(stop);
+  }
+  if (note) {
+    logger.warn(note);
+  }
+
+  const wrapped = !force && !plain && await isFirewallAvailable();
   const [file, fileArgs] = wrapped ? ['sfw', [bin, ...args]] : [bin, args];
 
   let output = '';
 
-  // sfw waits for its stdin to close, so it shares npu's stdin only when that
-  // is a terminal or a redirected file; a pipe may never close, as Git Bash's
-  // mintty gives. Only stdout/stderr are piped, for the live echo below.
-  const stdin = process.stdin.isTTY || stdinIsFile() ? 'inherit' : 'ignore';
-  const config = { stdio: wrapped ? [stdin, 'pipe', 'pipe'] : 'inherit' };
+  // With force, stderr alone is piped, to read npm's refusal
+  const config = {
+    stdio: wrapped ? [childStdin(), 'pipe', 'pipe'] : ['inherit', 'inherit', plain ? 'inherit' : 'pipe'],
+    env: { ...process.env, ...env },
+  };
 
-  // The wrapped child runs on pipes (not a TTY), which disables color in most
-  // CLIs: restore it, but only when npu itself is printing to a real TTY
-  if (wrapped && process.stdout.isTTY) {
-    config.env = { ...process.env, FORCE_COLOR: '1' };
+  // A child on pipes (not a TTY) drops its color in most CLIs: restore it,
+  // but only when npu itself is printing to a real TTY
+  if (!plain && process.stdout.isTTY) {
+    config.env.FORCE_COLOR = '1';
   }
 
-  const { code, spawnError } = await new Promise((resolve) => {
-    const child = spawn(file, fileArgs, config);
+  // The installed copies of the packages this run replaces (a global install has no dir)
+  const settle = replace && dir ? setAside(replace, dir) : null;
+  let code;
+  let spawnError;
 
-    // Echo piped output through LIVE (and capture it for block detection)
-    // instead of letting it buffer invisibly until the process exits
-    if (child.stdout) {
-      child.stdout.on('data', (chunk) => {
-        output += chunk.toString();
-        process.stdout.write(chunk);
-      });
-    }
+  try {
+    ({ code, spawnError } = await new Promise((resolve) => {
+      const child = spawn(file, fileArgs, config);
 
-    if (child.stderr) {
-      child.stderr.on('data', (chunk) => {
-        output += chunk.toString();
-        process.stderr.write(chunk);
-      });
-    }
+      // Echo piped output through LIVE (and capture it for block detection)
+      // instead of letting it buffer invisibly until the process exits
+      if (child.stdout) {
+        child.stdout.on('data', (chunk) => {
+          output += chunk.toString();
+          process.stdout.write(chunk);
+        });
+      }
 
-    child.on('error', (e) => resolve({ code: null, spawnError: e }));
-    child.on('close', (exitCode) => resolve({ code: exitCode }));
-  });
+      if (child.stderr) {
+        child.stderr.on('data', (chunk) => {
+          output += chunk.toString();
+          process.stderr.write(chunk);
+        });
+      }
+
+      child.on('error', (e) => resolve({ code: null, spawnError: e }));
+      child.on('close', (exitCode) => resolve({ code: exitCode }));
+    }));
+  } finally {
+    settle?.(code === 0);
+  }
 
   if (code === 0) {
     return;
+  }
+
+  // npm's own words for a release it refuses for its date, and for one that does not exist
+  if (days && output.includes('with a date before')) {
+    logger.warn(`npu takes no release under ${days} days old. If that one is, wait, or add --min-release-age=0 to this one command.`);
   }
 
   const blocked = wrapped && isBlockOutput(output);

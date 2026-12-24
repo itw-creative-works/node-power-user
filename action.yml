@@ -1,0 +1,16 @@
+name: Node Power User
+description: Run any command so its npm installs wait 7 days and go through Socket Firewall
+
+runs:
+  using: composite
+  steps:
+    - id: socket
+      uses: SocketDev/action@v1.3.2
+      with:
+        mode: firewall-free
+
+    # src, never dist: a checkout holds no built copy
+    - shell: bash
+      run: node "$GITHUB_ACTION_PATH/src/action.js"
+      env:
+        SFW_PATH: ${{ steps.socket.outputs.firewall-path-binary }}

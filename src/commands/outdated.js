@@ -9,10 +9,19 @@ const inquirer = require('@inquirer/prompts');
 const ncu = require('npm-check-updates');
 const socket = require('../lib/socket');
 const npm = require('../lib/npm');
+const { MIN_AGE_DAYS, exemptIn } = require('../lib/age');
 const { execute } = require('node-powertools');
 
 // Load package.json
 const projectPath = process.cwd();
+
+// The package.json block of each dependency type
+const BLOCKS = {
+  dev: 'devDependencies',
+  peer: 'peerDependencies',
+  optional: 'optionalDependencies',
+  prod: 'dependencies',
+};
 
 // Module
 module.exports = async function (options) {
@@ -51,7 +60,11 @@ module.exports = async function (options) {
     logger.log(chalk.dim(`Ignoring: ${ignoreList.join(', ')}`));
   }
 
-  const minAge = options.minAge != null ? Number(options.minAge) : 7;
+  // A typed age, under either name, goes to npm too, on every install below. A
+  // bare flag is no age.
+  const typedAge = [options.minAge, options.minReleaseAge].map((age) => parseFloat(age)).find((age) => age >= 0);
+  const minAge = typedAge ?? MIN_AGE_DAYS;
+  const ageArgs = typedAge === undefined ? [] : [`--min-release-age=${typedAge}`];
 
   // Run ncu for patch, minor, and latest (include peer dependencies)
   const ncuOptions = {
@@ -60,10 +73,11 @@ module.exports = async function (options) {
     ...(ignoreList.length > 0 ? { reject: ignoreList } : {}),
   };
 
-  const [patchUpgrades, minorUpgrades, latestUpgrades] = await Promise.all([
+  const [patchUpgrades, minorUpgrades, latestUpgrades, exempt] = await Promise.all([
     ncu.run({ ...ncuOptions, target: 'patch' }),
     ncu.run({ ...ncuOptions, target: 'minor' }),
     ncu.run({ ...ncuOptions, target: 'latest' }),
+    exemptIn(projectPath),
   ]);
 
   // Get all dependencies
@@ -71,7 +85,8 @@ module.exports = async function (options) {
     {},
     projectJson.dependencies,
     projectJson.devDependencies,
-    projectJson.peerDependencies
+    projectJson.peerDependencies,
+    projectJson.optionalDependencies
   );
 
   // Build unified package data
@@ -93,7 +108,7 @@ module.exports = async function (options) {
 
     // Check if this package needs attention
     const hasDiscrepancy = installedVersion && !version.is(installedVersion, '==', packageVersion);
-    const hasUpdate = latestVersion && latestVersion !== packageVersion;
+    const hasUpdate = [patchVersion, minorVersion, latestVersion].some((v) => v && v !== packageVersion);
 
     if (hasDiscrepancy || hasUpdate) {
       allPackages.set(dep, {
@@ -113,18 +128,17 @@ module.exports = async function (options) {
   // Fetch publish dates for packages with updates
   if (allPackages.size > 0) {
     await Promise.all([...allPackages.values()].map(async (pkg) => {
-      if (!pkg.latestVersion) return;
-
       try {
         const output = await execute(`npm view ${pkg.name} time --json`, { log: false });
-        const times = JSON.parse(output);
-        const publishDate = times[pkg.latestVersion];
+        pkg.times = JSON.parse(output);
+        const publishDate = pkg.times[pkg.latestVersion];
         if (publishDate) {
           pkg.publishedDate = new Date(publishDate);
-          pkg.daysSincePublish = Math.floor((Date.now() - pkg.publishedDate.getTime()) / (1000 * 60 * 60 * 24));
+          pkg.daysSincePublish = daysSince(publishDate);
         }
       } catch {
-        // Release date is supplementary — skip on failure
+        // With no date a package is not skipped here. npm itself then refuses a
+        // young one, or drops it without failing where it is optional.
       }
     }));
   }
@@ -145,7 +159,7 @@ module.exports = async function (options) {
       let latestDisplay;
       if (pkg.latestVersion) {
         if (pkg.hasMajorUpdate) {
-          latestDisplay = chalk.magenta(pkg.latestVersion + ' ⚠');
+          latestDisplay = chalk.magenta(`${pkg.latestVersion} ⚠`);
         } else if (pkg.latestVersion !== pkg.installedVersion) {
           latestDisplay = chalk.cyan(pkg.latestVersion);
         } else {
@@ -159,7 +173,7 @@ module.exports = async function (options) {
       if (pkg.daysSincePublish != null) {
         const dateStr = pkg.publishedDate.toISOString().split('T')[0];
         const display = `${dateStr} (${pkg.daysSincePublish}d)`;
-        releasedDisplay = pkg.daysSincePublish < minAge ? chalk.magenta(display + ' ⚠') : chalk.dim(display);
+        releasedDisplay = npm.isRecent(pkg, minAge, exempt) ? chalk.magenta(`${display} ⚠`) : chalk.dim(display);
       } else {
         releasedDisplay = chalk.dim('-');
       }
@@ -177,7 +191,7 @@ module.exports = async function (options) {
     console.log(table(dataTable));
 
     const hasMajorUpdates = [...allPackages.values()].some(pkg => pkg.hasMajorUpdate);
-    const hasRecentReleases = [...allPackages.values()].some(pkg => pkg.daysSincePublish != null && pkg.daysSincePublish < minAge);
+    const hasRecentReleases = [...allPackages.values()].some(pkg => npm.isRecent(pkg, minAge, exempt));
     if (hasMajorUpdates || hasRecentReleases) {
       const legends = [];
       if (hasMajorUpdates) legends.push(chalk.magenta('⚠ = major version (breaking changes)'));
@@ -324,7 +338,7 @@ module.exports = async function (options) {
     npm.removeLocations(desynced.map(d => d.loc), projectPath);
 
     try {
-      await socket.wrap('npm', ['install'], { force: options.force });
+      await socket.wrap('npm', ['install', ...ageArgs], { force: options.force });
     } catch (e) {
       // Restore the lockfile so the failed run can't advance it further
       if (lockfileBackup) {
@@ -335,6 +349,11 @@ module.exports = async function (options) {
         logger.log('');
         logger.log('Fix the npm error above and re-run with --heal — the removed copies will reinstall then.');
         return { allPackages, desynced, healed: false };
+      }
+
+      // npm never started: cli.js prints why
+      if (!e.reason) {
+        throw e;
       }
 
       reportSocketBlock(e, 'npu out --heal --force');
@@ -369,17 +388,13 @@ module.exports = async function (options) {
       return { allPackages, desynced, synced: false };
     }
 
-    const installArgs = ['install', ...toSync.map(pkg => `${pkg.name}@${pkg.packageVersion}`)];
+    const installArgs = ['install', ...toSync.map(pkg => `${pkg.name}@${pkg.packageVersion}`), ...ageArgs];
     logger.log(logger.format.cyan(`\nRunning npm ${installArgs.join(' ')}...`));
 
     const lockfileBackup = jetpack.read(lockfilePath);
 
-    // Remove stale node_modules copies first so npm actually re-fetches them
-    // instead of trusting the hidden lockfile and reporting "up to date"
-    npm.removeInstalledCopies(toSync.map(pkg => pkg.name), projectPath);
-
     try {
-      await socket.wrap('npm', installArgs, { force: options.force });
+      await socket.wrap('npm', installArgs, { force: options.force, replace: toSync.map(pkg => pkg.name) });
     } catch (e) {
       // Restore the lockfile so a blocked/failed install can't leave it
       // advanced past the physical files (that desync is what mints loops)
@@ -391,6 +406,11 @@ module.exports = async function (options) {
         logger.log('');
         logger.log('Fix the npm error above and retry.');
         return { allPackages, desynced, synced: false };
+      }
+
+      // npm never started: cli.js prints why
+      if (!e.reason) {
+        throw e;
       }
 
       reportSocketBlock(e, 'npu out --sync --force');
@@ -431,11 +451,7 @@ module.exports = async function (options) {
     projectJson = jetpack.read(packageJsonPath, 'json');
 
     for (const pkg of aheadPackages) {
-      const depType = pkg.type === 'dev' ? 'devDependencies'
-        : pkg.type === 'peer' ? 'peerDependencies'
-        : 'dependencies';
-
-      projectJson[depType][pkg.name] = `^${pkg.installedVersion}`;
+      projectJson[BLOCKS[pkg.type]][pkg.name] = `^${pkg.installedVersion}`;
     }
 
     jetpack.write(packageJsonPath, projectJson);
@@ -449,11 +465,13 @@ module.exports = async function (options) {
     : action === 'minor' ? minorUpgrades
     : latestUpgrades;
 
-  // Filter out packages whose target version was published too recently
-  const tooNew = [...allPackages.values()]
-    .filter(pkg => pkg.daysSincePublish != null && pkg.daysSincePublish < minAge)
-    .filter(pkg => allUpgrades[pkg.name] && pkg.installedVersion !== version.clean(allUpgrades[pkg.name]))
-    .map(pkg => pkg.name);
+  // Filter out packages whose target version was published too recently. It may
+  // not be the newest version, so each package gets its target's own age here.
+  const targets = new Map([...allPackages].map(([name, pkg]) => [name, {
+    ...pkg,
+    daysSincePublish: daysSince(pkg.times?.[version.clean(allUpgrades[name])]),
+  }]));
+  const tooNew = npm.tooNew(targets, allUpgrades, minAge, exempt);
 
   const upgrades = {};
   for (const [name, ver] of Object.entries(allUpgrades)) {
@@ -465,8 +483,7 @@ module.exports = async function (options) {
   if (tooNew.length > 0) {
     logger.warn(`\nSkipped ${tooNew.length} package(s) published < ${minAge} days ago:`);
     for (const name of tooNew) {
-      const pkg = allPackages.get(name);
-      logger.warn(`  ${chalk.magenta('⚠')} ${name}@${pkg.latestVersion} (${pkg.daysSincePublish}d old)`);
+      logger.warn(`  ${chalk.magenta('⚠')} ${name}@${version.clean(allUpgrades[name])} (${targets.get(name).daysSincePublish}d old)`);
     }
     logger.log(chalk.dim(`Use --min-age 0 to include all packages regardless of age.`));
   }
@@ -497,15 +514,11 @@ module.exports = async function (options) {
 
   // Install the specific upgraded packages so npm actually pulls them in
   // (plain `npm install` won't upgrade packages that already satisfy the range)
-  const installArgs = ['install', ...packageNames.map(name => `${name}@${version.clean(upgrades[name])}`)];
+  const installArgs = ['install', ...packageNames.map(name => `${name}@${version.clean(upgrades[name])}`), ...ageArgs];
   logger.log(logger.format.cyan(`\nRunning npm ${installArgs.join(' ')}...`));
 
-  // Remove stale node_modules copies first so npm actually re-fetches them
-  // instead of trusting the hidden lockfile and reporting "up to date"
-  npm.removeInstalledCopies(packageNames, projectPath);
-
   try {
-    await socket.wrap('npm', installArgs, { force: options.force });
+    await socket.wrap('npm', installArgs, { force: options.force, replace: packageNames });
   } catch (e) {
     // Restore both manifests since the bulk install failed
     jetpack.write(packageJsonPath, packageJsonBackup);
@@ -513,12 +526,16 @@ module.exports = async function (options) {
       jetpack.write(lockfilePath, lockfileBackup);
     }
     logger.log('package.json and package-lock.json have been restored to their original state.');
-    logger.log('The removed package copies will show as missing in the next check until reinstalled.');
 
     if (e.reason === 'command-failed') {
       logger.log('');
       logger.log('Fix the npm error above (e.g. resolve peer-dep conflicts) and retry.');
       return { allPackages, desynced, updated: false, target: action };
+    }
+
+    // npm never started: cli.js prints why
+    if (!e.reason) {
+      throw e;
     }
 
     logger.log('');
@@ -568,13 +585,12 @@ function reportMismatches(mismatches) {
   return true;
 }
 
+// Helper to count the whole days since a publish date (null when there is none)
+function daysSince(date) {
+  return date ? Math.floor((Date.now() - new Date(date).getTime()) / (1000 * 60 * 60 * 24)) : null;
+}
+
 // Helper to determine dependency type
 function getDependencyType(packageJson, dep) {
-  if (packageJson.devDependencies?.[dep]) {
-    return 'dev';
-  }
-  if (packageJson.peerDependencies?.[dep]) {
-    return 'peer';
-  }
-  return 'prod';
+  return Object.keys(BLOCKS).find((type) => packageJson[BLOCKS[type]]?.[dep] !== undefined);
 }
