@@ -17,21 +17,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-23
+
 ### Added
-- [#3](../../issues/3) - Every install npu runs now takes only releases at least 7 days old, what they bring along included. The packages in `src/lib/exempt.json` and a project's `min-release-age-exclude` lines skip the wait; on an npm older than 11.17 they wait too. `--min-release-age=0` lifts it for one command.
-- [#3](../../issues/3) - `npu npm ci`, and `npu install` in a folder with no `node_modules`, read the age of every release the lock file names. One under 7 days old stops the command before npm starts, and npu names the day it is old enough. So does a registry that does not answer.
-- [#3](../../issues/3) - npu is now a GitHub action. It brings Socket Firewall and sets `NPU_AGE`, and `node "$NPU_AGE" <command>` then runs that one command with the wait, through Socket.
+- [#3](../../issues/3) [`0ecdb6a`](../../commit/0ecdb6a) Thanks [@ianwieds]! - Every install npu runs now takes only releases at least 7 days old, what they bring along included. The packages in `src/lib/exempt.json` and a project's `min-release-age-exclude` lines skip the wait; on an npm older than 11.17 they wait too. `--min-release-age=0` lifts it for one command.
+- [#3](../../issues/3) [`0ecdb6a`](../../commit/0ecdb6a) Thanks [@ianwieds]! - `npu npm ci`, and `npu install` in a folder with no `node_modules`, read the age of every release the lock file names. One under 7 days old stops the command before npm starts, and npu names the day it is old enough. So does a registry that does not answer.
+- [#3](../../issues/3) [`0ecdb6a`](../../commit/0ecdb6a) Thanks [@ianwieds]! - npu is now a GitHub action. It brings Socket Firewall and sets `NPU_AGE`, and `node "$NPU_AGE" <command>` then runs that one command with the wait, through Socket.
 
 ### Changed
-- [#3](../../issues/3) - `npu --force` skips Socket alone: the 7 day wait stays.
-- [#3](../../issues/3) - `npu out` never skips a package that npm exempts from the wait, and it reads the age of the version an update would install, not of the newest one. An age typed with `--min-age` reaches npm too, and `--min-release-age` is the same flag.
-- [#3](../../issues/3) - `npu install`, `npu npm` and `npu npx` print their own lines to stderr, so `npu npm install --json` gives npm's JSON alone on stdout.
+- [#3](../../issues/3) [`0ecdb6a`](../../commit/0ecdb6a) Thanks [@ianwieds]! - `npu --force` skips Socket alone: the 7 day wait stays.
+- [#3](../../issues/3) [`0ecdb6a`](../../commit/0ecdb6a) Thanks [@ianwieds]! - `npu out` never skips a package that npm exempts from the wait, and it reads the age of the version an update would install, not of the newest one. An age typed with `--min-age` reaches npm too, and `--min-release-age` is the same flag.
+- [#3](../../issues/3) [`0ecdb6a`](../../commit/0ecdb6a) Thanks [@ianwieds]! - `npu install`, `npu npm` and `npu npx` print their own lines to stderr, so `npu npm install --json` gives npm's JSON alone on stdout.
 
 ### Fixed
-- [#3](../../issues/3) - `npu install ../@scope/package` no longer deletes the project it runs in. npu read the package's name as `../` and removed that folder.
-- [#3](../../issues/3) - `npu install <package>@<version>` and `npu out` now put the installed copy back when npm or Socket refuses the new one, or after `--dry-run`. With `-C <folder>`, the project it was typed in keeps its copy.
-- [#3](../../issues/3) - `npu out` now lists the packages under `optionalDependencies`, with their release date and the type `optional`, and skips a young one like any other. It updated them before without showing them.
-- [#3](../../issues/3) - `npu npm -C sub install` now installs in `sub`. npu took the `-C` as its own too, so npm ended up in `sub/sub`. With `install`, `npm` and `npx`, npu reads `-C` and `--cwd` only before that word.
+- [#3](../../issues/3) [`0ecdb6a`](../../commit/0ecdb6a) Thanks [@ianwieds]! - `npu install ../@scope/package` no longer deletes the project it runs in. npu read the package's name as `../` and removed that folder.
+- [#3](../../issues/3) [`0ecdb6a`](../../commit/0ecdb6a) Thanks [@ianwieds]! - `npu install <package>@<version>` and `npu out` now put the installed copy back when npm or Socket refuses the new one, or after `--dry-run`. With `-C <folder>`, the project it was typed in keeps its copy.
+- [#3](../../issues/3) [`0ecdb6a`](../../commit/0ecdb6a) Thanks [@ianwieds]! - `npu out` now lists the packages under `optionalDependencies`, with their release date and the type `optional`, and skips a young one like any other. It updated them before without showing them.
+- [#3](../../issues/3) [`0ecdb6a`](../../commit/0ecdb6a) Thanks [@ianwieds]! - `npu npm -C sub install` now installs in `sub`. npu took the `-C` as its own too, so npm ended up in `sub/sub`. With `install`, `npm` and `npx`, npu reads `-C` and `--cwd` only before that word.
 
 ## [2.3.3] - 2026-11-05
 
