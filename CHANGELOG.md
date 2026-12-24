@@ -17,16 +17,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+## [2.4.1] - 2026-12-23
+
 ### Changed
-- [#3](../../issues/3) - An install takes the versions the lock file names again, however young, as plain npm does. The wait holds where a version is picked: a package that is added or updated, or a lock that is made. Socket still checks every package.
+- [#3](../../issues/3) [`42e014a`](../../commit/42e014a) Thanks [@ianwieds]! - An install takes the versions the lock file names again, however young, as plain npm does. The wait holds where a version is picked: a package that is added or updated, or a lock that is made. Socket still checks every package.
 
 ### Removed
-- [#3](../../issues/3) - npu holds no list of packages that skip the wait: `src/lib/exempt.json` is gone. It follows npm's own `min-release-age-exclude` list, in `~/.npmrc` or, in its place, the project's `.npmrc`. On an npm older than 11.17 every package waits.
+- [#3](../../issues/3) [`42e014a`](../../commit/42e014a) Thanks [@ianwieds]! - npu holds no list of packages that skip the wait: `src/lib/exempt.json` is gone. It follows npm's own `min-release-age-exclude` list, in `~/.npmrc` or, in its place, the project's `.npmrc`. On an npm older than 11.17 every package waits.
 
 ### Fixed
-- [#3](../../issues/3) - `npu out` now finds a workspace folder's packages at the root, where npm puts them. It showed `?` as their version, called a good update failed, and `--sync` said that all was up to date.
-- [#3](../../issues/3) - `npu packages` now lists the packages under `optionalDependencies` too.
-- [#3](../../issues/3) - `npu out` now ends with npm's exit code when an install fails, and with 1 when npm says it worked but nothing landed. It ended with 0 before, so a script took a failed update for done.
+- [#3](../../issues/3) [`42e014a`](../../commit/42e014a) Thanks [@ianwieds]! - `npu out` now finds a workspace folder's packages at the root, where npm puts them. It showed `?` as their version, called a good update failed, and `--sync` said that all was up to date.
+- [#3](../../issues/3) [`42e014a`](../../commit/42e014a) Thanks [@ianwieds]! - `npu packages` now lists the packages under `optionalDependencies` too.
+- [#3](../../issues/3) [`42e014a`](../../commit/42e014a) Thanks [@ianwieds]! - `npu out` now ends with npm's exit code when an install fails, and with 1 when npm says it worked but nothing landed. It ended with 0 before, so a script took a failed update for done.
 
 ## [2.4.0] - 2026-12-23
 
