@@ -18,7 +18,8 @@ module.exports = async function (options) {
   const response = {
     dependencies: {},
     devDependencies: {},
-    peerDependencies: {}
+    peerDependencies: {},
+    optionalDependencies: {},
   };
 
   // Initialize table data
@@ -41,6 +42,7 @@ module.exports = async function (options) {
   processDeps(projectJson.dependencies, 'dependencies', 'Dependencies');
   processDeps(projectJson.devDependencies, 'devDependencies', 'Dev Dependencies');
   processDeps(projectJson.peerDependencies, 'peerDependencies', 'Peer Dependencies');
+  processDeps(projectJson.optionalDependencies, 'optionalDependencies', 'Optional Dependencies');
 
   // Check if the table has any data
   if (data.length === 1) {

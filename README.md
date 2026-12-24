@@ -100,20 +100,22 @@ npu --force i <package>
 
 ### The 7 day wait
 * A bad release is mostly found within days. So `npu install`, `npu npm`, `npu npx` and `npu out` take only releases at least 7 days old, for the packages you ask for and for all they bring along.
-* **The list.** The packages in [`src/lib/exempt.json`](src/lib/exempt.json) go in at once, since they are our own. What they bring along still waits.
-* **The lock file.** `npm ci`, and `npm install` in a folder with no `node_modules`, install what the lock names. So npu reads the age of each release in it first, and stops before npm starts when one is too young. It names the release and the day it is old enough.
-* **An older npm.** The list needs npm 11.17 or newer. On an older one the wait holds for the packages on the list too, and npu says so. The way out is `npm install -g npm@11`.
-* **The ways out of a wait.** Type an age on the one command, or name the package in the project's `.npmrc`, which counts in CI too:
+* **The lock file decides, and that is intended.** An install takes the versions that `package-lock.json` names, however young, as plain npm does. `npm ci` always does so. The wait holds where a version is picked: a package that is added or updated, or a lock that is made. Socket still checks every package.
+* **Skip it once.** Type an age on the one command:
 ```shell
 npu i <package> --min-release-age=0
 ```
+* **Skip it always.** npu holds no list of its own: it follows npm's. Name your own packages in `~/.npmrc`, and they go in at once in every project. What they bring along still waits. `*` stands for any part of a name:
 ```ini
 min-release-age-exclude[]=<package>
+min-release-age-exclude[]=@<scope>/*
 ```
+* The same lines in a project's `.npmrc` count for everyone who installs there. There they replace the list in `~/.npmrc`, since npm reads one list and never adds the two up.
+* **An older npm.** The list needs npm 11.17 or newer. On an older one every package waits, and npu says so. The way out is `npm install -g npm@11`.
 * **In GitHub Actions.** Add npu's action once, after Node is set up. It brings Socket Firewall and installs no npm package.
 * Then start any command with `node "$NPU_AGE"`. It runs with the wait set, through Socket, and nothing it sets outlives it:
 ```yaml
-- uses: itw-creative-works/node-power-user@v2.4.0
+- uses: itw-creative-works/node-power-user@v2.4.1
 - run: node "$NPU_AGE" npm ci
   shell: bash
 ```
@@ -165,7 +167,7 @@ npu out --force       # bypass Socket protection
 
 The table includes a **Released** column showing when each package's latest version was published and how many days ago. Packages published less than `--min-age` days ago (default: 7) are flagged with ⚠ and **automatically skipped** during updates. This protects against supply chain attacks that target brand-new releases.
 
-* A package that skips [the 7 day wait](#the-7-day-wait) is never skipped here. On an npm older than 11.17 none skips it.
+* A package that npm's list lets through [the 7 day wait](#the-7-day-wait) is never skipped here. On an npm older than 11.17 there is no list.
 * An update reads the age of the version it would install, which may not be the newest one.
 * An age typed with `--min-age` reaches npm too, so it also holds for what the updates bring along. `--min-release-age` is the same flag.
 
@@ -178,6 +180,7 @@ When problems are found, the menu offers context-aware actions:
 
 * Installs move the targeted `node_modules` copies aside first, so npm actually re-fetches them (instead of trusting a stale lockfile and reporting "up to date"). Then npu verifies the new versions physically landed in `node_modules`.
 * If an install fails, or npm or Socket refuses it, the copies, `package.json` and `package-lock.json` all come back. npu never leaves the lockfile advanced past the files on disk.
+* A failed install ends `npu out` with npm's exit code. It ends with 1 when npm says it worked and a new version did not land.
 
 ### List Packages
 List all packages in your project.

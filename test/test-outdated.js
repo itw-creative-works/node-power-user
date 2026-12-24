@@ -1,287 +1,44 @@
 const assert = require('assert');
-const version = require('wonderful-version');
+const fs = require('fs');
+const path = require('path');
 const { startRegistry } = require('./fixtures/registry');
 const { createWorld } = require('./fixtures/world');
 
 describe('outdated command', () => {
   // ═══════════════════════════════════════════════════════════════════
-  //  hasMajorUpdate logic (THE BUG FIX)
-  //
-  //  Old code: hasMajorUpdate = latestVersion && minorVersion !== latestVersion
-  //  Fixed:    hasMajorUpdate = latestVersion && latestVersion.split('.')[0] !== packageVersion.split('.')[0]
-  //
-  //  The old heuristic broke when ncu didn't return a package in its
-  //  "minor" tier, causing minorVersion to be null and any update to
-  //  be flagged as a breaking change — even a minor bump like
-  //  electron-builder 26.8.1 → 26.15.3.
+  //  isMajorUpdate: the ⚠ of the table, and the menu's "Major" line
   // ═══════════════════════════════════════════════════════════════════
-  describe('hasMajorUpdate detection', () => {
-    function hasMajorUpdate(packageVersion, latestVersion) {
-      return latestVersion && latestVersion.split('.')[0] !== packageVersion.split('.')[0];
-    }
+  describe('isMajorUpdate()', () => {
+    const { isMajorUpdate } = require('../dist/lib/npm');
 
-    describe('same-major bumps (should NOT flag)', () => {
-      it('26.8.1 → 26.15.3 (the notifly-desktop bug)', () => {
-        assert.equal(hasMajorUpdate('26.8.1', '26.15.3'), false);
-      });
-
-      it('42.0.1 → 42.4.1 (electron-style)', () => {
-        assert.equal(hasMajorUpdate('42.0.1', '42.4.1'), false);
-      });
-
-      it('1.0.0 → 1.0.5 (patch only)', () => {
-        assert.equal(hasMajorUpdate('1.0.0', '1.0.5'), false);
-      });
-
-      it('1.2.3 → 1.9.0 (minor jump)', () => {
-        assert.equal(hasMajorUpdate('1.2.3', '1.9.0'), false);
-      });
-
-      it('0.1.0 → 0.9.0 (0.x minor jump)', () => {
-        assert.equal(hasMajorUpdate('0.1.0', '0.9.0'), false);
-      });
-
-      it('3.0.0 → 3.0.0 (no change)', () => {
-        assert.equal(hasMajorUpdate('3.0.0', '3.0.0'), false);
-      });
-
-      it('100.0.0 → 100.99.99 (large version numbers)', () => {
-        assert.equal(hasMajorUpdate('100.0.0', '100.99.99'), false);
-      });
-    });
-
-    describe('cross-major bumps (SHOULD flag)', () => {
-      it('4.0.0 → 5.0.0 (clean major bump)', () => {
-        assert.equal(hasMajorUpdate('4.0.0', '5.0.0'), true);
-      });
-
-      it('4.17.21 → 5.0.0 (major with trailing minor/patch)', () => {
-        assert.equal(hasMajorUpdate('4.17.21', '5.0.0'), true);
-      });
-
-      it('1.0.0 → 3.0.0 (multi-major jump)', () => {
-        assert.equal(hasMajorUpdate('1.0.0', '3.0.0'), true);
-      });
-
-      it('0.9.0 → 1.0.0 (0.x → 1.x)', () => {
-        assert.equal(hasMajorUpdate('0.9.0', '1.0.0'), true);
-      });
-
-      it('1.99.99 → 2.0.0 (right at boundary)', () => {
-        assert.equal(hasMajorUpdate('1.99.99', '2.0.0'), true);
-      });
-    });
-
-    describe('edge cases', () => {
-      it('should return falsy when latestVersion is null', () => {
-        assert.ok(!hasMajorUpdate('1.0.0', null));
-      });
-
-      it('should return falsy when latestVersion is undefined', () => {
-        assert.ok(!hasMajorUpdate('1.0.0', undefined));
-      });
-
-      it('should return falsy when latestVersion is empty string', () => {
-        assert.ok(!hasMajorUpdate('1.0.0', ''));
-      });
-    });
-  });
-
-  // ═══════════════════════════════════════════════════════════════════
-  //  Old hasMajorUpdate logic (verifies the OLD code was broken)
-  //
-  //  This demonstrates exactly why the old approach failed.
-  // ═══════════════════════════════════════════════════════════════════
-  describe('old hasMajorUpdate logic (proving the bug)', () => {
-    function oldHasMajorUpdate(minorVersion, latestVersion) {
-      return latestVersion && minorVersion !== latestVersion;
-    }
-
-    it('would INCORRECTLY flag 26.8.1 → 26.15.3 when minorVersion is null', () => {
-      // When ncu doesn't return a package in the "minor" tier, minorVersion is null
-      // but latestVersion is set → the old check evaluates null !== '26.15.3' → true
-      const minorVersion = null;
-      const latestVersion = '26.15.3';
-      assert.equal(oldHasMajorUpdate(minorVersion, latestVersion), true,
-        'Old logic should produce a false positive here — this is the bug');
-    });
-
-    it('would INCORRECTLY flag when minorVersion differs from latestVersion for non-major reasons', () => {
-      // If ncu returns slightly different versions for minor vs latest
-      // (e.g., due to prerelease tags), the old check would false-positive
-      const minorVersion = '26.15.2';
-      const latestVersion = '26.15.3';
-      assert.equal(oldHasMajorUpdate(minorVersion, latestVersion), true,
-        'Old logic would flag this even though both are major 26');
-    });
-  });
-
-  // ═══════════════════════════════════════════════════════════════════
-  //  hasMajorBeyondMinor (menu option visibility)
-  // ═══════════════════════════════════════════════════════════════════
-  describe('hasMajorBeyondMinor detection', () => {
-    function hasMajorBeyondMinor(latestUpgrades, allDependencies) {
-      return Object.keys(latestUpgrades).some(dep => {
-        const latestMajor = version.clean(latestUpgrades[dep]).split('.')[0];
-        const currentMajor = version.clean(allDependencies[dep]).split('.')[0];
-        return latestMajor !== currentMajor;
+    for (const [current, latest] of [
+      ['26.8.1', '26.15.3'],
+      ['0.1.0', '0.9.0'],
+      ['100.0.0', '100.99.99'],
+      ['3.0.0', '3.0.0'],
+      ['^42.0.1', '^42.4.1'],
+      ['~2.3.0', '~2.5.0'],
+    ]) {
+      it(`should not call ${current} → ${latest} one`, () => {
+        assert.strictEqual(isMajorUpdate(current, latest), false);
       });
     }
 
-    it('should NOT show Major menu for notifly-desktop scenario (all minor bumps)', () => {
-      const latestUpgrades = {
-        'electron': '^42.4.1',
-        'electron-builder': '^26.15.3',
-      };
-      const allDependencies = {
-        'electron': '^42.0.1',
-        'electron-builder': '^26.8.1',
-      };
-      assert.equal(hasMajorBeyondMinor(latestUpgrades, allDependencies), false);
-    });
-
-    it('should show Major menu when one dep has a real major bump', () => {
-      const latestUpgrades = {
-        'electron': '^42.4.1',
-        'some-lib': '^5.0.0',
-      };
-      const allDependencies = {
-        'electron': '^42.0.1',
-        'some-lib': '^4.2.1',
-      };
-      assert.equal(hasMajorBeyondMinor(latestUpgrades, allDependencies), true);
-    });
-
-    it('should return false when no upgrades exist', () => {
-      assert.equal(hasMajorBeyondMinor({}, {}), false);
-    });
-
-    it('should handle tilde ranges', () => {
-      const latestUpgrades = { 'pkg-a': '~2.5.0' };
-      const allDependencies = { 'pkg-a': '~2.3.0' };
-      assert.equal(hasMajorBeyondMinor(latestUpgrades, allDependencies), false);
-    });
-
-    it('should handle bare versions (no range prefix)', () => {
-      const latestUpgrades = { 'pkg-a': '3.0.0' };
-      const allDependencies = { 'pkg-a': '2.9.0' };
-      assert.equal(hasMajorBeyondMinor(latestUpgrades, allDependencies), true);
-    });
-
-    it('should handle >= ranges', () => {
-      const latestUpgrades = { 'pkg-a': '>=2.0.0' };
-      const allDependencies = { 'pkg-a': '>=1.5.0' };
-      assert.equal(hasMajorBeyondMinor(latestUpgrades, allDependencies), true);
-    });
-
-    it('should return false when all deps stay on same major', () => {
-      const latestUpgrades = {
-        'a': '^1.5.0',
-        'b': '^2.8.0',
-        'c': '^10.3.0',
-      };
-      const allDependencies = {
-        'a': '^1.0.0',
-        'b': '^2.1.0',
-        'c': '^10.0.0',
-      };
-      assert.equal(hasMajorBeyondMinor(latestUpgrades, allDependencies), false);
-    });
-  });
-
-  // ═══════════════════════════════════════════════════════════════════
-  //  Fixture: notifly-desktop scenario
-  //
-  //  This simulates the exact scenario from the bug report:
-  //    electron      42.0.1 (pkg.json) → 42.4.0 (installed) → 42.4.1 (latest)
-  //    electron-builder 26.8.1 (pkg.json) → 26.15.3 (installed) → 26.15.3 (latest)
-  //
-  //  Both should NOT be flagged as major/breaking changes.
-  // ═══════════════════════════════════════════════════════════════════
-  describe('fixture: notifly-desktop scenario', () => {
-    function buildPackageData(packageVersion, installedVersion, patchVersion, minorVersion, latestVersion) {
-      return {
-        packageVersion,
-        installedVersion,
-        patchVersion,
-        minorVersion,
-        latestVersion,
-        hasMajorUpdate: latestVersion && latestVersion.split('.')[0] !== packageVersion.split('.')[0],
-      };
-    }
-
-    it('electron 42.0.1 → 42.4.1 should NOT be flagged as major', () => {
-      const pkg = buildPackageData('42.0.1', '42.4.0', '42.0.1', '42.4.1', '42.4.1');
-      assert.equal(pkg.hasMajorUpdate, false);
-    });
-
-    it('electron-builder 26.8.1 → 26.15.3 should NOT be flagged as major', () => {
-      const pkg = buildPackageData('26.8.1', '26.15.3', null, '26.15.3', '26.15.3');
-      assert.equal(pkg.hasMajorUpdate, false);
-    });
-
-    it('electron-builder 26.8.1 → 26.15.3 with null minorVersion should NOT be flagged as major', () => {
-      // This is the exact failure mode: ncu didn't return electron-builder in minor tier
-      const pkg = buildPackageData('26.8.1', '26.15.3', null, null, '26.15.3');
-      assert.equal(pkg.hasMajorUpdate, false);
-    });
-
-    it('hypothetical lodash 4.17.21 → 5.0.0 SHOULD be flagged as major', () => {
-      const pkg = buildPackageData('4.17.21', '4.17.21', '4.17.21', '4.17.21', '5.0.0');
-      assert.equal(pkg.hasMajorUpdate, true);
-    });
-  });
-
-  // ═══════════════════════════════════════════════════════════════════
-  //  Fixture: mixed upgrade scenario
-  //
-  //  Some packages have minor updates, some have major updates.
-  //  Verify the classification is correct for each.
-  // ═══════════════════════════════════════════════════════════════════
-  describe('fixture: mixed upgrade scenario', () => {
-    const packages = [
-      { name: 'express',    current: '4.18.0', latest: '4.21.0', expectMajor: false },
-      { name: 'react',      current: '18.2.0', latest: '19.0.0', expectMajor: true },
-      { name: 'typescript', current: '5.3.0',  latest: '5.7.0',  expectMajor: false },
-      { name: 'webpack',    current: '5.90.0', latest: '6.0.0',  expectMajor: true },
-      { name: 'chalk',      current: '5.3.0',  latest: '5.6.0',  expectMajor: false },
-      { name: 'mocha',      current: '10.7.0', latest: '11.0.0', expectMajor: true },
-      { name: 'eslint',     current: '8.56.0', latest: '9.0.0',  expectMajor: true },
-      { name: 'prettier',   current: '3.1.0',  latest: '3.5.0',  expectMajor: false },
-    ];
-
-    for (const pkg of packages) {
-      const label = pkg.expectMajor ? 'SHOULD' : 'should NOT';
-      it(`${pkg.name} ${pkg.current} → ${pkg.latest} ${label} be flagged as major`, () => {
-        const hasMajor = pkg.latest.split('.')[0] !== pkg.current.split('.')[0];
-        assert.equal(hasMajor, pkg.expectMajor);
+    for (const [current, latest] of [
+      ['4.17.21', '5.0.0'],
+      ['1.0.0', '3.0.0'],
+      ['0.9.0', '1.0.0'],
+      ['9.0.0', '10.0.0'],
+      ['^4.2.1', '^5.0.0'],
+      ['>=1.5.0', '>=2.0.0'],
+    ]) {
+      it(`should call ${current} → ${latest} one`, () => {
+        assert.strictEqual(isMajorUpdate(current, latest), true);
       });
     }
-  });
 
-  // ═══════════════════════════════════════════════════════════════════
-  //  version.clean integration (our fix depends on cleaned versions)
-  // ═══════════════════════════════════════════════════════════════════
-  describe('version.clean integration', () => {
-    it('should strip caret prefix', () => {
-      assert.equal(version.clean('^26.8.1'), '26.8.1');
-    });
-
-    it('should strip tilde prefix', () => {
-      assert.equal(version.clean('~26.8.1'), '26.8.1');
-    });
-
-    it('should leave bare versions unchanged', () => {
-      assert.equal(version.clean('26.8.1'), '26.8.1');
-    });
-
-    it('should strip >= prefix', () => {
-      assert.equal(version.clean('>=4.0.0'), '4.0.0');
-    });
-
-    it('cleaned version should produce correct major extraction', () => {
-      const cleaned = version.clean('^26.8.1');
-      assert.equal(cleaned.split('.')[0], '26');
+    it('should not call it one when there is no latest version', () => {
+      assert.strictEqual(isMajorUpdate('1.0.0', null), false);
     });
   });
 
@@ -301,49 +58,48 @@ describe('outdated command', () => {
       ({ tooNew } = require('../dist/lib/npm'));
     });
 
-    it('should skip a listed package only where npm lets none through', () => {
+    it('should not skip a package that npm lets through', () => {
       const packages = [
         { name: 'wonderful-fetch', daysSincePublish: 1, installedVersion: '2.0.6' },
         { name: 'nanoid', daysSincePublish: 1, installedVersion: '5.1.11' },
       ];
       const targets = { ...upgrades, 'wonderful-fetch': '^2.0.7' };
-      assert.deepEqual(tooNew(packages, targets, 7), ['nanoid']);
-      assert.deepEqual(tooNew(packages, targets, 7, []), ['wonderful-fetch', 'nanoid']);
+      assert.deepEqual(tooNew(packages, targets, 7, ['wonderful-*']), ['nanoid']);
     });
 
     it('should skip packages published < minAge days ago', () => {
       const packages = [
         { name: 'nanoid', daysSincePublish: 5, installedVersion: '5.1.11' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 7), ['nanoid']);
+      assert.deepEqual(tooNew(packages, upgrades, 7, []), ['nanoid']);
     });
 
     it('should NOT skip packages published >= minAge days ago', () => {
       const packages = [
         { name: 'uuid', daysSincePublish: 9, installedVersion: '14.0.0' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 7), []);
+      assert.deepEqual(tooNew(packages, upgrades, 7, []), []);
     });
 
     it('should skip a young release that is already installed', () => {
       const packages = [
         { name: 'nanoid', daysSincePublish: 2, installedVersion: '5.1.16' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 7), ['nanoid']);
+      assert.deepEqual(tooNew(packages, upgrades, 7, []), ['nanoid']);
     });
 
     it('should NOT skip packages when daysSincePublish is null', () => {
       const packages = [
         { name: 'nanoid', daysSincePublish: null, installedVersion: '5.1.11' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 7), []);
+      assert.deepEqual(tooNew(packages, upgrades, 7, []), []);
     });
 
     it('should NOT skip packages when daysSincePublish is undefined', () => {
       const packages = [
         { name: 'nanoid', installedVersion: '5.1.11' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 7), []);
+      assert.deepEqual(tooNew(packages, upgrades, 7, []), []);
     });
 
     it('should NOT skip any packages when minAge is 0', () => {
@@ -351,14 +107,14 @@ describe('outdated command', () => {
         { name: 'nanoid', daysSincePublish: 0, installedVersion: '5.1.11' },
         { name: 'uuid', daysSincePublish: 1, installedVersion: '14.0.0' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 0), []);
+      assert.deepEqual(tooNew(packages, upgrades, 0, []), []);
     });
 
     it('should NOT skip packages not in the upgrades list', () => {
       const packages = [
         { name: 'not-in-upgrades', daysSincePublish: 2, installedVersion: '1.0.0' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 7), []);
+      assert.deepEqual(tooNew(packages, upgrades, 7, []), []);
     });
 
     it('should handle mixed packages — skip only the too-new ones', () => {
@@ -367,7 +123,7 @@ describe('outdated command', () => {
         { name: 'uuid', daysSincePublish: 9, installedVersion: '14.0.0' },
         { name: 'chalk', daysSincePublish: 294, installedVersion: '5.3.0' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 7), ['nanoid']);
+      assert.deepEqual(tooNew(packages, upgrades, 7, []), ['nanoid']);
     });
 
     it('should respect custom minAge threshold', () => {
@@ -376,7 +132,7 @@ describe('outdated command', () => {
         { name: 'uuid', daysSincePublish: 9, installedVersion: '14.0.0' },
         { name: 'chalk', daysSincePublish: 294, installedVersion: '5.3.0' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 14), ['nanoid', 'uuid']);
+      assert.deepEqual(tooNew(packages, upgrades, 14, []), ['nanoid', 'uuid']);
     });
 
     it('should skip all packages with high minAge', () => {
@@ -385,32 +141,32 @@ describe('outdated command', () => {
         { name: 'uuid', daysSincePublish: 9, installedVersion: '14.0.0' },
         { name: 'chalk', daysSincePublish: 294, installedVersion: '5.3.0' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 365), ['nanoid', 'uuid', 'chalk']);
+      assert.deepEqual(tooNew(packages, upgrades, 365, []), ['nanoid', 'uuid', 'chalk']);
     });
 
     it('should NOT skip at exact boundary (daysSincePublish === minAge)', () => {
       const packages = [
         { name: 'nanoid', daysSincePublish: 7, installedVersion: '5.1.11' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 7), []);
+      assert.deepEqual(tooNew(packages, upgrades, 7, []), []);
     });
 
     it('should skip packages published today (0d)', () => {
       const packages = [
         { name: 'nanoid', daysSincePublish: 0, installedVersion: '5.1.11' },
       ];
-      assert.deepEqual(tooNew(packages, upgrades, 7), ['nanoid']);
+      assert.deepEqual(tooNew(packages, upgrades, 7, []), ['nanoid']);
     });
 
     it('should handle empty packages list', () => {
-      assert.deepEqual(tooNew([], upgrades, 7), []);
+      assert.deepEqual(tooNew([], upgrades, 7, []), []);
     });
 
     it('should handle empty upgrades list', () => {
       const packages = [
         { name: 'nanoid', daysSincePublish: 2, installedVersion: '5.1.11' },
       ];
-      assert.deepEqual(tooNew(packages, {}, 7), []);
+      assert.deepEqual(tooNew(packages, {}, 7, []), []);
     });
   });
 
@@ -431,8 +187,8 @@ describe('outdated command', () => {
 
     afterEach(() => world.remove());
 
-    async function openInstalled(releases, optional) {
-      world = createWorld({ registry, files: registry.project(releases, optional) });
+    async function openInstalled(releases, optional, settings) {
+      world = createWorld({ registry, files: registry.project(releases, optional), settings });
       const result = await world.npm(['ci']);
       assert.equal(result.status, 0, result.combined);
     }
@@ -458,6 +214,87 @@ describe('outdated command', () => {
         'young-optional, its line': '^1.0.0',
       }, result.combined);
       assert.equal(world.installed('young-optional'), '1.0.0');
+    });
+
+    it('should take a young patch that the person\'s own npm settings name', async function () {
+      await openInstalled({ 'young-patch': '1.0.0' }, {}, 'min-release-age-exclude[]=other\nmin-release-age-exclude[]=young-*\n');
+      await world.needsList(this);
+      const result = await world.npu(['--force', 'out', '--patch']);
+      assert.strictEqual(world.installed('young-patch'), '1.0.1', result.combined);
+    });
+
+    it('should run in a workspace folder, and read the list of the root there', async function () {
+      world = createWorld({
+        registry,
+        files: {
+          'package.json': { name: 'root', private: true, workspaces: ['packages/*'] },
+          '.npmrc': 'min-release-age-exclude=other, young-patch\n',
+          'packages/one/package.json': { name: 'one', version: '1.0.0', dependencies: { 'young-patch': '1.0.0' } },
+        },
+      });
+      await world.needsList(this);
+      const result = await world.npu(['--force', 'out', '--patch'], path.join(world.project, 'packages', 'one'));
+      assert.strictEqual(world.installed('young-patch'), '1.0.1', result.combined);
+      assert.strictEqual(result.status, 0, result.combined);
+    });
+
+    it('should sync a workspace folder whose copy is behind at the root', async () => {
+      const member = (range) => ({ name: 'one', version: '1.0.0', dependencies: { 'old-patch': range } });
+      world = createWorld({
+        registry,
+        files: { 'package.json': { name: 'root', private: true, workspaces: ['packages/*'] }, 'packages/one/package.json': member('1.0.0') },
+      });
+      await world.npm(['install']);
+      world.write('packages/one/package.json', member('^1.0.1'));
+      const result = await world.npu(['--force', 'out', '--sync'], path.join(world.project, 'packages', 'one'));
+      assert.strictEqual(world.installed('old-patch'), '1.0.1', result.combined);
+      assert.strictEqual(result.status, 0, result.combined);
+    });
+
+    // Each way npu out installs, on a project that needs it
+    const FAILURES = {
+      '--patch': () => {},
+      '--sync': () => world.write('package.json', { ...world.manifest(), dependencies: { 'old-patch': '^1.0.1' } }),
+      '--heal': () => fs.rmSync(path.join(world.project, 'node_modules', 'old-patch'), { recursive: true }),
+    };
+
+    for (const [flag, prepare] of Object.entries(FAILURES)) {
+      it(`should end ${flag} with npm's exit code when its install fails`, async () => {
+        await openInstalled({ 'old-patch': '1.0.0' });
+        prepare();
+        const calls = world.standIn('bin', 'npm', { forward: true, fails: 'install', code: 7 });
+        const result = await world.npu(['--force', 'out', flag]);
+        assert.ok(calls().some(({ args }) => args[0] === 'install'), `npm got no install:\n${result.combined}`);
+        assert.strictEqual(result.status, 7, result.combined);
+      });
+
+      it(`should end ${flag} in 1 when npm says it worked and nothing landed`, async () => {
+        await openInstalled({ 'old-patch': '1.0.0' });
+        prepare();
+        world.standIn('bin', 'npm', { forward: true, fails: 'install', code: 0 });
+        const result = await world.npu(['--force', 'out', flag]);
+        assert.strictEqual(result.status, 1, result.combined);
+      });
+    }
+
+    it('should end in 0 beside an optional package made for another system', async () => {
+      await openInstalled({ 'old-patch': '1.0.0' }, { 'other-system': '1.0.0' });
+      const result = await world.npu(['--force', 'out', '--patch']);
+      assert.strictEqual(world.installed('old-patch'), '1.0.1', result.combined);
+      assert.strictEqual(result.status, 0, result.combined);
+    });
+
+    // A folder's write bit stops nobody on Windows
+    (process.platform === 'win32' ? it.skip : it)('should restore package.json and say why when it cannot start the install', async () => {
+      await openInstalled({ 'old-patch': '1.0.0' });
+      const before = world.manifest();
+      const modules = path.join(world.project, 'node_modules');
+      fs.chmodSync(modules, 0o555);
+      const result = await world.npu(['--force', 'out', '--patch']);
+      fs.chmodSync(modules, 0o755);
+      assert.deepStrictEqual(world.manifest(), before);
+      assert.strictEqual(result.status, 1, result.combined);
+      assert.match(result.combined, /permission denied/);
     });
 
     for (const typed of [['--min-age', '0'], ['--min-release-age=0']]) {

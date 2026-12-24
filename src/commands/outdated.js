@@ -94,13 +94,8 @@ module.exports = async function (options) {
 
   for (const dep of Object.keys(allDependencies).filter(d => !ignoreList.includes(d))) {
     const packageVersion = version.clean(allDependencies[dep]);
-    const installedPackagePath = path.join(projectPath, 'node_modules', dep, 'package.json');
-
-    let installedVersion = null;
-    if (jetpack.exists(installedPackagePath)) {
-      const installedJson = jetpack.read(installedPackagePath, 'json');
-      installedVersion = installedJson?.version ? version.clean(installedJson.version) : null;
-    }
+    const installedJson = npm.findInstalled(dep, projectPath);
+    const installedVersion = installedJson?.version ? version.clean(installedJson.version) : null;
 
     const patchVersion = patchUpgrades[dep] ? version.clean(patchUpgrades[dep]) : null;
     const minorVersion = minorUpgrades[dep] ? version.clean(minorUpgrades[dep]) : null;
@@ -120,7 +115,7 @@ module.exports = async function (options) {
         latestVersion,
         type: getDependencyType(projectJson, dep),
         hasDiscrepancy,
-        hasMajorUpdate: latestVersion && latestVersion.split('.')[0] !== packageVersion.split('.')[0],
+        hasMajorUpdate: npm.isMajorUpdate(packageVersion, latestVersion),
       });
     }
   }
@@ -234,11 +229,9 @@ module.exports = async function (options) {
   );
 
   // Check if major/latest offers any versions beyond what minor gives
-  const hasMajorBeyondMinor = Object.keys(latestUpgrades).some(dep => {
-    const latestMajor = version.clean(latestUpgrades[dep]).split('.')[0];
-    const currentMajor = version.clean(allDependencies[dep]).split('.')[0];
-    return latestMajor !== currentMajor;
-  });
+  const hasMajorBeyondMinor = Object.keys(latestUpgrades).some(dep =>
+    npm.isMajorUpdate(allDependencies[dep], latestUpgrades[dep])
+  );
 
   // If noPrompt, return data without showing menu (used by tests)
   if (options.noPrompt) {
@@ -345,15 +338,17 @@ module.exports = async function (options) {
         jetpack.write(lockfilePath, lockfileBackup);
       }
 
+      // npm never started: cli.js prints why
+      if (!e.reason) {
+        throw e;
+      }
+
+      process.exitCode = e.code;
+
       if (e.reason === 'command-failed') {
         logger.log('');
         logger.log('Fix the npm error above and re-run with --heal — the removed copies will reinstall then.');
         return { allPackages, desynced, healed: false };
-      }
-
-      // npm never started: cli.js prints why
-      if (!e.reason) {
-        throw e;
       }
 
       reportSocketBlock(e, 'npu out --heal --force');
@@ -363,6 +358,7 @@ module.exports = async function (options) {
     // Confirm disk and lockfile are actually back in sync
     const remaining = npm.findDesynced(projectPath);
     if (remaining.length > 0) {
+      process.exitCode = 1;
       logger.error(`\n${remaining.length} package(s) are still desynced after reinstalling:`);
       remaining.slice(0, 10).forEach(d => logger.error(`  • ${d.loc.replace(/^node_modules\//, '')} — lockfile has ${d.lockfileVersion}, disk has ${d.diskVersion || 'nothing'}`));
       logger.log(`Try a clean install: ${logger.format.cyan('rm -rf node_modules && npm install')}`);
@@ -402,15 +398,17 @@ module.exports = async function (options) {
         jetpack.write(lockfilePath, lockfileBackup);
       }
 
+      // npm never started: cli.js prints why
+      if (!e.reason) {
+        throw e;
+      }
+
+      process.exitCode = e.code;
+
       if (e.reason === 'command-failed') {
         logger.log('');
         logger.log('Fix the npm error above and retry.');
         return { allPackages, desynced, synced: false };
-      }
-
-      // npm never started: cli.js prints why
-      if (!e.reason) {
-        throw e;
       }
 
       reportSocketBlock(e, 'npu out --sync --force');
@@ -419,7 +417,7 @@ module.exports = async function (options) {
 
     // Confirm the installs physically landed in node_modules
     const expected = Object.fromEntries(toSync.map(pkg => [pkg.name, pkg.packageVersion]));
-    if (reportMismatches(npm.verifyInstalled(expected, projectPath))) {
+    if (reportMismatches(npm.verifyInstalled(expected, projectPath), projectJson)) {
       return { allPackages, desynced, synced: false };
     }
 
@@ -527,15 +525,17 @@ module.exports = async function (options) {
     }
     logger.log('package.json and package-lock.json have been restored to their original state.');
 
+    // npm never started: cli.js prints why
+    if (!e.reason) {
+      throw e;
+    }
+
+    process.exitCode = e.code;
+
     if (e.reason === 'command-failed') {
       logger.log('');
       logger.log('Fix the npm error above (e.g. resolve peer-dep conflicts) and retry.');
       return { allPackages, desynced, updated: false, target: action };
-    }
-
-    // npm never started: cli.js prints why
-    if (!e.reason) {
-      throw e;
     }
 
     logger.log('');
@@ -548,7 +548,7 @@ module.exports = async function (options) {
 
   // Confirm the installs physically landed in node_modules
   const expectedUpgrades = Object.fromEntries(packageNames.map(name => [name, version.clean(upgrades[name])]));
-  if (reportMismatches(npm.verifyInstalled(expectedUpgrades, projectPath))) {
+  if (reportMismatches(npm.verifyInstalled(expectedUpgrades, projectPath), projectJson)) {
     return { allPackages, desynced, updated: false, target: action };
   }
 
@@ -570,12 +570,16 @@ function reportSocketBlock(e, retryCommand) {
 }
 
 // Helper to report packages that npm claimed to install but didn't physically land.
+// An optional package that is missing is none: npm skips one made for another system.
 // Returns true if there were mismatches (callers should bail).
-function reportMismatches(mismatches) {
+function reportMismatches(found, projectJson) {
+  const mismatches = found.filter((m) => m.actual !== 'missing' || getDependencyType(projectJson, m.name) !== 'optional');
+
   if (mismatches.length === 0) {
     return false;
   }
 
+  process.exitCode = 1;
   logger.error('\nnpm reported success but these packages did not actually update in node_modules:');
   for (const m of mismatches) {
     logger.error(`  • ${m.name} — expected ${m.expected}, found ${m.actual}`);

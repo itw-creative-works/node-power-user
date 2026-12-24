@@ -7,22 +7,18 @@ const DAY = 24 * 60 * 60 * 1000;
 const OLD_AND_NEW = { '1.0.0': { age: 60 }, '1.1.0': { age: 1 } };
 const YOUNG_PATCH = { '1.0.0': { age: 60 }, '1.0.1': { age: 1 }, '2.0.0': { age: 30 } };
 
-// `age` is the days since a release was published, `stored` the days since its file was
-// stored where the two differ. `silent` drops every question about the release's date,
-// `busy` answers that many of them with a 503 first.
+// `age` is the days since a release was published. `os` is npm's own field.
 // The tag `latest` names the release marked so, else a package's last entry.
 const PACKAGES = {
   'dep': OLD_AND_NEW,
   'wonderful-fetch': OLD_AND_NEW,
   'tool': OLD_AND_NEW,
   'parent': { '1.0.0': { age: 60, dependencies: { dep: '^1.0.0' } } },
-  'moved': { '1.0.0': { age: 60, stored: 1 } },
-  'mute': { '1.0.0': { age: 60, silent: true } },
-  'late': { '1.0.0': { age: 60, busy: 1 } },
   'young-patch': YOUNG_PATCH,
   'young-optional': YOUNG_PATCH,
   'untagged-patch': { '1.0.0': { age: 60, latest: true }, '1.0.1': { age: 1 } },
   'old-patch': { '1.0.0': { age: 60 }, '1.0.1': { age: 30 } },
+  'other-system': { '1.0.0': { age: 60, os: ['none'] }, '1.0.1': { age: 30, os: ['none'] } },
 };
 
 // A package's .tgz, in the ustar form npm reads
@@ -44,7 +40,7 @@ function pack(files) {
 }
 
 function build(name, version, release) {
-  const manifest = { name, version, bin: 'cli.js', dependencies: release.dependencies };
+  const manifest = { name, version, bin: 'cli.js', dependencies: release.dependencies, os: release.os };
   const file = pack({
     'package.json': JSON.stringify(manifest),
     'cli.js': `#!/usr/bin/env node\nconsole.log('ran ${name} ${version}');\n`,
@@ -90,37 +86,16 @@ async function startRegistry() {
       return;
     }
 
-    const asksDate = !version || req.method === 'HEAD';
-    if (asksDate && Object.values(packages[name]).some(({ silent }) => silent)) {
-      req.socket.destroy();
-      return;
-    }
-
-    const busy = asksDate && Object.values(packages[name]).find((each) => each.busy > 0);
-    if (busy) {
-      busy.busy -= 1;
-      res.writeHead(503).end();
-      return;
-    }
-
     if (!version) {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(document(name)));
       return;
     }
 
-    const stored = new Date(now - (release.stored ?? release.age) * DAY);
-    res.writeHead(200, {
-      'content-type': 'application/octet-stream',
-      'content-length': release.file.length,
-      'last-modified': stored.toUTCString(),
-    }).end(req.method === 'HEAD' ? undefined : release.file);
+    res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(release.file);
   }
 
   return {
     url,
-
-    // When a release was published, in milliseconds
-    published: (name, version) => now - packages[name][version].age * DAY,
 
     // The package.json and package-lock.json of a project on these releases, as npm writes them
     project(wanted, optional = {}) {
@@ -132,7 +107,7 @@ async function startRegistry() {
 
       const installed = Object.entries({ ...wanted, ...optional }).map(([name, version]) => {
         const { tarball, integrity } = dist(name, version);
-        const entry = { version, resolved: tarball, integrity, bin: { [name]: 'cli.js' } };
+        const entry = { version, resolved: tarball, integrity, bin: { [name]: 'cli.js' }, os: packages[name][version].os };
         return [`node_modules/${name}`, name in optional ? { ...entry, optional: true } : entry];
       });
 

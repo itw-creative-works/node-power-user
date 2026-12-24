@@ -55,7 +55,7 @@ function environment(root, registry) {
 }
 
 // The body of every stand-in program: note the call, then end or hand it on
-function playStandIn({ name, calls, code, forward, readsStdin }) {
+function playStandIn({ name, calls, code, forward, fails, readsStdin }) {
   const args = process.argv.slice(2);
   fs.appendFileSync(calls, `${JSON.stringify({ args, env: process.env })}\n`);
 
@@ -71,7 +71,7 @@ function playStandIn({ name, calls, code, forward, readsStdin }) {
     process.stdin.resume();
   }
 
-  if (forward) {
+  if (forward && args[0] !== fails) {
     const own = path.dirname(calls);
     const PATH = process.env.PATH.split(path.delimiter).filter((folder) => folder !== own).join(path.delimiter);
     const line = [name, ...args.map((arg) => JSON.stringify(arg))].join(' ');
@@ -81,16 +81,17 @@ function playStandIn({ name, calls, code, forward, readsStdin }) {
 
 /**
  * A folder of a case's own: a project in it, and an environment whose npm settings,
- * cache and global folder are in it too. `files` are the project's, by their paths.
+ * cache and global folder are in it too. `files` are the project's, by their paths, and
+ * `settings` the text of the person's own npm file, which is ~/.npmrc outside a test.
  */
-function createWorld({ registry, files }) {
+function createWorld({ registry, files, settings = '' }) {
   // The real path, as npm prints it: the temp folder's own name is a link on a Mac
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'npu-world-')));
   const project = path.join(root, 'project');
   const env = environment(root, registry);
 
-  // npx on Windows fails where npm's global folder is missing
-  fs.mkdirSync(env.npm_config_prefix);
+  // npx fails where npm's global folder is missing: on Windows, and on npm 10.8 its lib
+  fs.mkdirSync(path.join(env.npm_config_prefix, 'lib'), { recursive: true });
 
   function write(file, content) {
     const target = path.join(root, file);
@@ -101,21 +102,35 @@ function createWorld({ registry, files }) {
 
   const read = (file) => JSON.parse(fs.readFileSync(path.join(project, file), 'utf8'));
 
+  fs.writeFileSync(env.npm_config_userconfig, settings);
   for (const [file, content] of Object.entries(files)) {
     write(path.join('project', file), content);
   }
+
+  // The real npm. A shell starts it, since on Windows it is a .cmd file.
+  const npm = (args, extra) => start(`npm ${args.join(' ')}`, [], { cwd: project, env: { ...env, ...extra }, shell: true });
 
   return {
     root,
     project,
     env,
+    npm,
 
     npu: (args, cwd = project) => start(process.execPath, [BIN, ...args], { cwd, env }),
 
-    // The real npm. A shell starts it, since on Windows it is a .cmd file.
-    npm: (args, extra) => start(`npm ${args.join(' ')}`, [], { cwd: project, env: { ...env, ...extra }, shell: true }),
+    // Skip a case on an npm that reads no min-release-age-exclude list. mocha prints no
+    // reason for a skip, so the title carries it.
+    async needsList(context) {
+      const version = (await npm(['--version'])).stdout.trim();
+      const [major, minor] = version.split('.').map(Number);
+      if (major < 11 || (major === 11 && minor < 17)) {
+        context.test.title += ` (skipped: npm ${version} reads no list)`;
+        context.skip();
+      }
+    },
 
     manifest: () => read('package.json'),
+    write: (file, content) => write(path.join('project', file), content),
 
     // The version the project's lock file names, and the one on disk
     locked: (name) => read('package-lock.json').packages[`node_modules/${name}`].version,
@@ -123,12 +138,12 @@ function createWorld({ registry, files }) {
 
     /**
      * Put a stand-in program in a folder of the world. It exits with `code`, or with `forward`
-     * hands each call to the next program of its name on PATH. With `readsStdin` it ends only
-     * once its stdin does. Returns a reader of its calls.
+     * hands each call to the next program of its name on PATH, but for the verb `fails`.
+     * With `readsStdin` it ends only once its stdin does. Returns a reader of its calls.
      */
-    standIn(folder, name, { code = 0, forward = false, readsStdin = false } = {}) {
+    standIn(folder, name, { code = 0, forward = false, fails, readsStdin = false } = {}) {
       const calls = write(path.join(folder, `${name}.calls`), '');
-      const options = JSON.stringify({ name, calls, code, forward, readsStdin });
+      const options = JSON.stringify({ name, calls, code, forward, fails, readsStdin });
       write(path.join(folder, name), `#!/usr/bin/env node\nrequire(${JSON.stringify(__filename)}).playStandIn(${options});\n`);
       write(path.join(folder, `${name}.cmd`), `@node "%~dp0${name}" %*\r\n`);
 

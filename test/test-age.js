@@ -5,7 +5,6 @@ const path = require('path');
 const { startRegistry } = require('./fixtures/registry');
 const { createWorld, holdsWait, start } = require('./fixtures/world');
 
-const DAY = 24 * 60 * 60 * 1000;
 const SRC = path.join(__dirname, '..', 'src');
 
 // A package.json that takes any 1.x of each package
@@ -25,8 +24,8 @@ describe('lib/age (the 7 day wait)', function () {
 
   after(() => registry.close());
 
-  function open(files) {
-    world = createWorld({ registry, files });
+  function open(files, settings) {
+    world = createWorld({ registry, files, settings });
   }
 
   // --force drops Socket alone, so these run on a machine without it
@@ -34,16 +33,6 @@ describe('lib/age (the 7 day wait)', function () {
     const result = await world.npu(['--force', ...args], cwd);
     assert.strictEqual(result.status, 0, result.combined);
     return result;
-  }
-
-  // mocha prints no reason for a skip, so the title carries it
-  async function needsList(context) {
-    const version = (await world.npm(['--version'])).stdout.trim();
-    const [major, minor] = version.split('.').map(Number);
-    if (major < 11 || (major === 11 && minor < 17)) {
-      context.test.title += ` (skipped: npm ${version} has no list of exempt packages)`;
-      context.skip();
-    }
   }
 
   describe('an install', () => {
@@ -74,31 +63,24 @@ describe('lib/age (the 7 day wait)', function () {
       assert.match(result.stdout, /ran tool 1\.0\.0/);
     });
 
-    it('should take a listed package on its first day', async function () {
+    it('should make a package wait that no npm settings name', async () => {
       open({ 'package.json': wanting('wonderful-fetch') });
-      await needsList(this);
       await npu(['install']);
-      assert.strictEqual(world.installed('wonderful-fetch'), '1.1.0');
+      assert.strictEqual(world.installed('wonderful-fetch'), '1.0.0');
     });
 
-    it('should add the project\'s exempt lines to the list', async function () {
-      open({ 'package.json': wanting('dep', 'wonderful-fetch'), '.npmrc': 'min-release-age-exclude[]=dep\n' });
-      await needsList(this);
+    it('should take a package that the person\'s own npm settings name, on its first day', async function () {
+      open({ 'package.json': wanting('dep') }, 'min-release-age-exclude[]=dep\n');
+      await world.needsList(this);
       await npu(['install']);
       assert.strictEqual(world.installed('dep'), '1.1.0');
-      assert.strictEqual(world.installed('wonderful-fetch'), '1.1.0');
     });
 
-    it('should read those lines from the root when it runs in a workspace folder', async function () {
-      open({
-        'package.json': { name: 'root', private: true, workspaces: ['packages/*'] },
-        '.npmrc': 'min-release-age-exclude[]=dep\n',
-        'packages/one/package.json': { ...wanting('dep', 'wonderful-fetch'), name: 'one' },
-      });
-      await needsList(this);
-      await npu(['install'], path.join(world.project, 'packages', 'one'));
+    it('should take a package that the project\'s .npmrc names, on its first day', async function () {
+      open({ 'package.json': wanting('dep'), '.npmrc': 'min-release-age-exclude[]=dep\n' });
+      await world.needsList(this);
+      await npu(['install']);
       assert.strictEqual(world.installed('dep'), '1.1.0');
-      assert.strictEqual(world.installed('wonderful-fetch'), '1.1.0');
     });
 
     it('should not let a project turn the wait off', async () => {
@@ -173,12 +155,11 @@ describe('lib/age (the 7 day wait)', function () {
 
     it('should hold the wait on the real npm in the form an older npm gets', async () => {
       const { ageEnv } = require('../dist/lib/age');
-      open({ 'package.json': wanting('dep', 'wonderful-fetch') });
-      const { env } = ageEnv({ version: '10.9.9', args: ['install'], lines: [], now: Date.now() });
+      open({ 'package.json': wanting('dep') });
+      const { env } = ageEnv({ version: '10.9.9', args: ['install'], now: Date.now() });
       const result = await world.npm(['install'], env);
       assert.strictEqual(result.status, 0, result.combined);
       assert.strictEqual(world.locked('dep'), '1.0.0');
-      assert.strictEqual(world.locked('wonderful-fetch'), '1.0.0');
     });
   });
 
@@ -190,34 +171,29 @@ describe('lib/age (the 7 day wait)', function () {
       ({ ageEnv } = require('../dist/lib/age'));
     });
 
-    it('should give npm 11.17 the age, the list and the project\'s lines', () => {
-      const { env, note } = ageEnv({ version: '11.17.0', args: ['install'], lines: ['dep'], now });
-      const exempt = env.npm_config_min_release_age_exclude.split(',');
-      assert.equal(env.npm_config_min_release_age, 7);
-      for (const name of ['@omega.js/*', 'wonderful-fetch', 'dep']) {
-        assert.ok(exempt.includes(name), `${name} is not in ${exempt}`);
-      }
-      assert.equal(env.npm_config_before, undefined);
+    // A list in the environment would replace the one in the person's own settings
+    it('should give npm 11.17 the age alone', () => {
+      const { env, note } = ageEnv({ version: '11.17.0', args: ['install'], now });
+      assert.deepStrictEqual(env, { npm_config_min_release_age: '7' });
       assert.ok(!note, note);
     });
 
     function assertNoted(note, version) {
-      assert.ok(note.includes(`npm ${version} has no list of exempt packages`), note);
+      assert.ok(note.includes(`npm ${version} reads no min-release-age-exclude list`), note);
       assert.ok(note.includes('npm install -g npm@11'), note);
     }
 
-    it('should give npm 11.10 to 11.16 the age alone, and say who else waits', () => {
+    it('should give npm 11.10 to 11.16 the age, and say that every package waits', () => {
       for (const version of ['11.16.0', '11.10.0']) {
-        const { env, note } = ageEnv({ version, args: ['install'], lines: ['dep'], now });
-        assert.deepStrictEqual(Object.keys(env), ['npm_config_min_release_age'], version);
-        assert.equal(env.npm_config_min_release_age, 7, version);
+        const { env, note } = ageEnv({ version, args: ['install'], now });
+        assert.deepStrictEqual(env, { npm_config_min_release_age: '7' }, version);
         assertNoted(note, version);
       }
     });
 
-    it('should give a still older npm the date alone, and say who else waits', () => {
+    it('should give a still older npm the date, and say that every package waits', () => {
       for (const version of ['11.9.0', '10.9.9']) {
-        const { env, note } = ageEnv({ version, args: ['install'], lines: ['dep'], now });
+        const { env, note } = ageEnv({ version, args: ['install'], now });
         assert.deepStrictEqual(Object.keys(env), ['npm_config_before'], version);
         assert.strictEqual(new Date(env.npm_config_before).toISOString(), '2026-06-22T12:00:00.000Z', version);
         assertNoted(note, version);
@@ -225,98 +201,20 @@ describe('lib/age (the 7 day wait)', function () {
     });
 
     it('should give an older npm no date when --min-release-age=0 is typed', () => {
-      const { env } = ageEnv({ version: '10.9.9', args: ['install', '--min-release-age=0'], lines: [], now });
+      const { env } = ageEnv({ version: '10.9.9', args: ['install', '--min-release-age=0'], now });
       assert.equal(env.npm_config_before, undefined);
     });
   });
 
+  // A version is picked when the lock is made, and there it waited
   describe('the lock file', () => {
     afterEach(() => world.remove());
 
-    // Nothing on disk is the proof that npm never started: npm ci installs a young lock as it stands
-    function assertStopped(result) {
-      assert.strictEqual(result.status, 1, result.combined);
-      const [, free] = /dep@1\.1\.0 \(1 days old, free on ([^)]+)\)/.exec(result.combined) || assert.fail(result.combined);
-      const due = registry.published('dep', '1.1.0') + 7 * DAY;
-      assert.ok(Math.abs(Date.parse(free) - due) <= DAY, `${free} is not the day of ${new Date(due).toISOString()}`);
-      assert.ok(!fs.existsSync(path.join(world.project, 'node_modules')), 'npm installed the lock');
-    }
-
-    it('should stop npm ci before npm starts, naming the release and its day', async () => {
-      open(registry.project({ dep: '1.1.0' }));
-      assertStopped(await world.npu(['--force', 'npm', 'ci']));
-    });
-
-    it('should pass a listed package on its first day', async () => {
-      open(registry.project({ 'wonderful-fetch': '1.1.0' }));
-      await npu(['npm', 'ci']);
-      assert.strictEqual(world.installed('wonderful-fetch'), '1.1.0');
-    });
-
-    it('should pass a package the project exempts', async () => {
-      open({ ...registry.project({ dep: '1.1.0' }), '.npmrc': 'min-release-age-exclude[]=dep\n' });
-      await npu(['npm', 'ci']);
-      assert.strictEqual(world.installed('dep'), '1.1.0');
-    });
-
-    it('should pass any release when --min-release-age=0 is typed', async () => {
-      open(registry.project({ dep: '1.1.0' }));
-      await npu(['npm', 'ci', '--min-release-age=0']);
-      assert.strictEqual(world.installed('dep'), '1.1.0');
-    });
-
-    it('should stop and name the package whose date the registry does not answer', async () => {
-      open(registry.project({ mute: '1.0.0' }));
-      const result = await world.npu(['--force', 'npm', 'ci']);
-      assert.strictEqual(result.status, 1, result.combined);
-      assert.ok(result.combined.includes('min-release-age-exclude[]=mute'), result.combined);
-    });
-
-    it('should ask a second time when the registry is busy', async () => {
-      open(registry.project({ late: '1.0.0' }));
-      await npu(['npm', 'ci']);
-      assert.strictEqual(world.installed('late'), '1.0.0');
-    });
-
-    it('should pass an old release whose file was stored again yesterday', async () => {
-      open(registry.project({ moved: '1.0.0' }));
-      await npu(['npm', 'ci']);
-      assert.strictEqual(world.installed('moved'), '1.0.0');
-    });
-
-    it('should stop npu install the same way where there is no node_modules', async () => {
-      open(registry.project({ dep: '1.1.0' }));
-      assertStopped(await world.npu(['--force', 'install']));
-    });
-
-    it('should stop a typo of install that npm takes for one', async () => {
-      open(registry.project({ dep: '1.1.0' }));
-      assertStopped(await world.npu(['--force', 'npm', 'isntall']));
-    });
-
-    it('should stop npm ci behind a flag that takes a value', async () => {
-      open(registry.project({ dep: '1.1.0' }));
-      assertStopped(await world.npu(['--force', 'npm', '--loglevel', 'silent', 'ci']));
-    });
-
-    it('should not stop a script named ci', async () => {
-      const files = registry.project({ dep: '1.1.0' });
-      open({ ...files, 'package.json': { ...files['package.json'], scripts: { ci: 'echo the script ran' } } });
-      const result = await npu(['npm', '--silent', 'run', 'ci']);
-      assert.match(result.stdout, /the script ran/);
-    });
-
-    it('should not be read by an install into an existing node_modules', async () => {
-      open(registry.project({ dep: '1.1.0' }));
-      fs.mkdirSync(path.join(world.project, 'node_modules'));
-      await npu(['install']);
-      assert.strictEqual(world.installed('dep'), '1.1.0');
-    });
-
-    for (const typed of [['-g'], ['--location', 'global']]) {
-      it(`should not be read by a global install, typed ${typed.join(' ')}`, async () => {
+    for (const args of [['npm', 'ci'], ['install']]) {
+      it(`should install what the lock names with npu ${args.join(' ')}, however young`, async () => {
         open(registry.project({ dep: '1.1.0' }));
-        await npu(['install', ...typed, 'parent']);
+        await npu(args);
+        assert.strictEqual(world.installed('dep'), '1.1.0');
       });
     }
   });
@@ -342,8 +240,8 @@ describe('lib/age (the 7 day wait)', function () {
       assert.strictEqual(status, 7, combined);
     });
 
-    it('should hand on a command that is not npm, whatever the lock file names', async () => {
-      open(registry.project({ dep: '1.1.0' }));
+    it('should hand on a command that is not npm', async () => {
+      open({ 'package.json': wanting() });
       const { status, combined, calls } = await runProgram(['node', 'build.js', 'install']);
       assert.strictEqual(status, 0, combined);
       assert.deepStrictEqual(calls.map(({ args }) => args), [['node', 'build.js', 'install']]);

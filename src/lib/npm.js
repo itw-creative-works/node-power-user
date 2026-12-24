@@ -2,7 +2,7 @@
 const jetpack = require('fs-jetpack');
 const path = require('path');
 const version = require('wonderful-version');
-const { EXEMPT, isExempt } = require('./age');
+const { isExempt } = require('./age');
 
 // Move the installed copies of these packages into a dot folder, which npm does
 // not look into, until settle(succeeded) ends the install. Over a copy that
@@ -98,6 +98,15 @@ function findDesynced(cwd) {
   return desynced;
 }
 
+// The package.json of the copy Node finds for a name from a folder. In a workspace
+// folder that is often the root's, so each folder above is looked in too.
+function findInstalled(name, dir) {
+  const found = jetpack.read(path.join(dir, 'node_modules', name, 'package.json'), 'json');
+  const parent = path.dirname(dir);
+
+  return found || parent === dir ? found : findInstalled(name, parent);
+}
+
 // Verify that the physical node_modules copies match the expected versions.
 // expected is a map of { name: version }. Returns an array of mismatches:
 // [{ name, expected, actual }] — empty when everything landed correctly.
@@ -107,7 +116,7 @@ function verifyInstalled(expected, cwd) {
 
   for (const [name, expectedVersion] of Object.entries(expected)) {
     const cleanExpected = version.clean(expectedVersion);
-    const pkgJson = jetpack.read(path.join(base, 'node_modules', name, 'package.json'), 'json');
+    const pkgJson = findInstalled(name, base);
     const actual = pkgJson?.version ? version.clean(pkgJson.version) : null;
 
     if (!actual || !version.is(actual, '==', cleanExpected)) {
@@ -125,10 +134,16 @@ function isRecent(pkg, minAge, exempt) {
 
 // The names `npu out` skips for their age: a recent release that these upgrades
 // name. One that is installed already too, since npm refuses it all the same.
-function tooNew(packages, upgrades, minAge, exempt = EXEMPT) {
+function tooNew(packages, upgrades, minAge, exempt) {
   return [...packages.values()]
     .filter((pkg) => upgrades[pkg.name] && isRecent(pkg, minAge, exempt))
     .map((pkg) => pkg.name);
+}
+
+// Whether an update leaves the current major version behind. Either side may be a
+// range (^1.2.3), and no latest version is no update.
+function isMajorUpdate(current, latest) {
+  return Boolean(latest) && version.major(latest) !== version.major(current);
 }
 
 // Export
@@ -136,7 +151,9 @@ module.exports = {
   setAside,
   removeLocations,
   findDesynced,
+  findInstalled,
   verifyInstalled,
   isRecent,
   tooNew,
+  isMajorUpdate,
 };

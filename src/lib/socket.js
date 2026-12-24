@@ -1,6 +1,6 @@
 // Libraries
 const { execute } = require('node-powertools');
-const { hold } = require('./age');
+const { hold, npmDir } = require('./age');
 const { setAside } = require('./npm');
 const { childStdin, spawn } = require('./spawn');
 const logger = new (require('./logger'))('node-power-user', { stderr: true });
@@ -62,15 +62,12 @@ function isBlockOutput(output) {
 // Run a bin and its args, output streaming live, each arg reaching the child
 // as written. It goes through sfw and holds the wait; force drops sfw alone,
 // plain (a run that downloads nothing) both. A failed run throws err.code and
-// err.reason, 'sfw-blocked' or 'command-failed'; a stop before it, neither.
+// err.reason, 'sfw-blocked' or 'command-failed'; an error before it, neither.
 async function wrap(bin, args, options) {
   const { force, plain, replace } = options || {};
 
-  const { env, note, stop, dir, days } = plain ? {} : await hold({ bin, args, cwd: process.cwd() });
+  const { env, note, days } = plain ? {} : await hold({ bin, args, cwd: process.cwd() });
 
-  if (stop) {
-    throw new Error(stop);
-  }
   if (note) {
     logger.warn(note);
   }
@@ -92,8 +89,9 @@ async function wrap(bin, args, options) {
     config.env.FORCE_COLOR = '1';
   }
 
-  // The installed copies of the packages this run replaces (a global install has no dir)
-  const settle = replace && dir ? setAside(replace, dir) : null;
+  // The installed copies of the packages this run replaces: a global install has none
+  const dir = replace?.length ? await npmDir(args, process.cwd()) : null;
+  const settle = dir ? setAside(replace, dir) : null;
   let code;
   let spawnError;
 
