@@ -33,7 +33,7 @@ npm i -g node-power-user
 
 ## 🦄 Features
 * Clean your node project
-* Install only npm releases at least 7 days old, checked by Socket, on your machine and in CI
+* Install only npm releases at least 7 days old, checked by Socket, on your machine
 * Easily bump your NPM project's version without opening an editor
 
 ## 📘 Example Setup
@@ -112,13 +112,7 @@ min-release-age-exclude[]=@<scope>/*
 ```
 * The same lines in a project's `.npmrc` count for everyone who installs there. There they replace the list in `~/.npmrc`, since npm reads one list and never adds the two up.
 * **An older npm.** The list needs npm 11.17 or newer. On an older one every package waits, and npu says so. The way out is `npm install -g npm@11`.
-* **In GitHub Actions.** Add npu's action once, after Node is set up. It brings Socket Firewall and installs no npm package.
-* Then start any command with `node "$NPU_AGE"`. It runs with the wait set, through Socket, and nothing it sets outlives it:
-```yaml
-- uses: itw-creative-works/node-power-user@v2.4.1
-- run: node "$NPU_AGE" npm ci
-  shell: bash
-```
+* **In CI.** Nothing of npu is needed there. `npm ci` installs the versions that `package-lock.json` names, and npu held the wait when it picked them. For Socket there, add [Socket's own action](https://github.com/SocketDev/action).
 
 ### Run Packages (npx)
 Run a package binary with supply chain protection. When the binary would be **downloaded from npm**, the run is wrapped with Socket Firewall. When it's **already installed locally** (`node_modules/.bin/`), it runs directly — nothing is downloaded, so there's nothing to protect and no firewall overhead.

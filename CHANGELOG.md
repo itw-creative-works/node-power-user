@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+### Removed
+- [#4](../../issues/4) - npu is no longer a GitHub action: `action.yml` and `NPU_AGE` are gone. CI needs neither, since `npm ci` installs what the lock file names, and npu held the wait when it picked those versions. The tags `v2.4.0` to `v2.4.2` still hold it.
+
 ## [2.4.2] - 2026-12-23
 
 ### Changed

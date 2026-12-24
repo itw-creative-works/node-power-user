@@ -1,7 +1,7 @@
-// Libraries: Node's own alone, since CI runs this file where no package is installed
+// Libraries
 const { once } = require('events');
 const { text } = require('stream/consumers');
-const { childStdin, spawn } = require('./spawn');
+const { spawn } = require('./spawn');
 
 // The wait. Which packages skip it is npm's to know: the min-release-age-exclude
 // list in the project's .npmrc or the person's own ~/.npmrc.
@@ -133,29 +133,6 @@ async function hold({ bin, args, cwd }) {
   const version = await askNpm(['--version'], cwd);
 
   return { ...ageEnv({ version, args: own }), days: waitDays(own) };
-}
-
-// The program CI starts: `node age.js <command> [args...]`
-async function run([command, ...args]) {
-  const { env, note } = await hold({ bin: command, args, cwd: process.cwd() });
-
-  if (note) {
-    console.error(note);
-  }
-
-  // Socket's own program finds no bare npm on Windows
-  const bin = process.platform === 'win32' && /^np[mx]$/.test(command) ? `${command}.cmd` : command;
-  const child = spawn('sfw', [bin, ...args], { stdio: [childStdin(), 'inherit', 'inherit'], env: { ...process.env, ...env } });
-  const [code] = await once(child, 'close');
-
-  process.exitCode = code ?? 1;
-}
-
-if (require.main === module) {
-  run(process.argv.slice(2)).catch((e) => {
-    console.error(e.message);
-    process.exitCode = 1;
-  });
 }
 
 // Export

@@ -3,9 +3,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { startRegistry } = require('./fixtures/registry');
-const { createWorld, holdsWait, start } = require('./fixtures/world');
-
-const SRC = path.join(__dirname, '..', 'src');
+const { createWorld } = require('./fixtures/world');
 
 // A package.json that takes any 1.x of each package
 function wanting(...names) {
@@ -217,44 +215,5 @@ describe('lib/age (the 7 day wait)', function () {
         assert.strictEqual(world.installed('dep'), '1.1.0');
       });
     }
-  });
-
-  describe('started as a program', () => {
-    afterEach(() => world.remove());
-
-    // From a copy of src/ with no node_modules above it, as a runner has it
-    async function runProgram(args, { stdin, ...sfw } = {}) {
-      const calls = world.standIn('bin', 'sfw', sfw);
-      fs.cpSync(SRC, path.join(world.root, 'src'), { recursive: true });
-      const program = path.join(world.root, 'src', 'lib', 'age.js');
-      const result = await start(process.execPath, [program, ...args], { cwd: world.project, env: world.env, stdin });
-      return { ...result, calls: calls() };
-    }
-
-    it('should hand npm to Socket with the wait, and exit with its code', async () => {
-      open({ 'package.json': wanting('dep') });
-      const { status, combined, calls } = await runProgram(['npm', 'install'], { code: 7 });
-      assert.strictEqual(calls.length, 1, combined);
-      assert.deepStrictEqual(calls[0].args, [process.platform === 'win32' ? 'npm.cmd' : 'npm', 'install']);
-      assert.ok(holdsWait(calls[0].env), 'no wait in the environment');
-      assert.strictEqual(status, 7, combined);
-    });
-
-    it('should hand on a command that is not npm', async () => {
-      open({ 'package.json': wanting() });
-      const { status, combined, calls } = await runProgram(['node', 'build.js', 'install']);
-      assert.strictEqual(status, 0, combined);
-      assert.deepStrictEqual(calls.map(({ args }) => args), [['node', 'build.js', 'install']]);
-      assert.ok(holdsWait(calls[0].env), 'no wait in the environment');
-    });
-
-    // Socket's program waits for its stdin to end, so the stand-in does here
-    it('should end when its own stdin is a pipe that never closes', async () => {
-      open({ 'package.json': wanting('dep') });
-      const { hung, status, combined, calls } = await runProgram(['npm', 'install'], { stdin: 'pipe', readsStdin: true });
-      assert.strictEqual(calls.length, 1, combined);
-      assert.ok(!hung, 'it waited for the pipe to close');
-      assert.strictEqual(status, 0, combined);
-    });
   });
 });

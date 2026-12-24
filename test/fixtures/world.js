@@ -6,28 +6,17 @@ const { spawn, spawnSync } = require('child_process');
 
 const BIN = path.join(__dirname, '..', '..', 'bin', 'node-power-user');
 
-/**
- * Run a program to its end. Async, since a registry in this process has to answer meanwhile.
- * `stdin: 'pipe'` gives it a pipe that stays open. One still running after 20 seconds is
- * `hung`: its pipe is closed then, so a program that waits for that ends too.
- */
-function start(program, args, { stdin = 'ignore', ...options }) {
+// Run a program to its end. Async, since a registry in this process has to answer meanwhile.
+function start(program, args, options) {
   return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { ...options, stdio: [stdin, 'pipe', 'pipe'] });
-    const result = { stdout: '', stderr: '', hung: false };
-    const timer = stdin === 'pipe' && setTimeout(() => {
-      result.hung = true;
-      child.stdin.end();
-    }, 20000);
+    const child = spawn(program, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+    const result = { stdout: '', stderr: '' };
 
     for (const name of ['stdout', 'stderr']) {
       child[name].setEncoding('utf8').on('data', (text) => { result[name] += text; });
     }
     child.on('error', reject);
-    child.on('close', (status) => {
-      clearTimeout(timer);
-      resolve({ ...result, status, combined: `${result.stdout}${result.stderr}` });
-    });
+    child.on('close', (status) => resolve({ ...result, status, combined: `${result.stdout}${result.stderr}` }));
   });
 }
 
@@ -55,7 +44,7 @@ function environment(root, registry) {
 }
 
 // The body of every stand-in program: note the call, then end or hand it on
-function playStandIn({ name, calls, code, forward, fails, readsStdin }) {
+function playStandIn({ name, calls, code, forward, fails }) {
   const args = process.argv.slice(2);
   fs.appendFileSync(calls, `${JSON.stringify({ args, env: process.env })}\n`);
 
@@ -66,10 +55,6 @@ function playStandIn({ name, calls, code, forward, fails, readsStdin }) {
   }
 
   process.exitCode = code;
-
-  if (readsStdin) {
-    process.stdin.resume();
-  }
 
   if (forward && args[0] !== fails) {
     const own = path.dirname(calls);
@@ -139,11 +124,11 @@ function createWorld({ registry, files, settings = '' }) {
     /**
      * Put a stand-in program in a folder of the world. It exits with `code`, or with `forward`
      * hands each call to the next program of its name on PATH, but for the verb `fails`.
-     * With `readsStdin` it ends only once its stdin does. Returns a reader of its calls.
+     * Returns a reader of its calls.
      */
-    standIn(folder, name, { code = 0, forward = false, fails, readsStdin = false } = {}) {
+    standIn(folder, name, { code = 0, forward = false, fails } = {}) {
       const calls = write(path.join(folder, `${name}.calls`), '');
-      const options = JSON.stringify({ name, calls, code, forward, fails, readsStdin });
+      const options = JSON.stringify({ name, calls, code, forward, fails });
       write(path.join(folder, name), `#!/usr/bin/env node\nrequire(${JSON.stringify(__filename)}).playStandIn(${options});\n`);
       write(path.join(folder, `${name}.cmd`), `@node "%~dp0${name}" %*\r\n`);
 
@@ -154,4 +139,4 @@ function createWorld({ registry, files, settings = '' }) {
   };
 }
 
-module.exports = { createWorld, holdsWait, playStandIn, start };
+module.exports = { createWorld, holdsWait, playStandIn };
