@@ -67,7 +67,6 @@ node_modules/
 
 # Custom
 /old/
-package-lock.json
 /dist
 
 # Workflow state (workflow spec): settings.json and the agents' add-ons are committed
