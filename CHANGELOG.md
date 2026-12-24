@@ -17,8 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ---
 ## [Unreleased]
 
+## [2.4.2] - 2026-12-23
+
 ### Changed
-- [#3](../../issues/3) - npu's own repo now keeps its `package-lock.json` in git, so its checks install the versions named there with `npm ci`. A young release in it no longer stops them.
+- [#3](../../issues/3) [`107a600`](../../commit/107a600) Thanks [@ianwieds]! - npu's own repo now keeps its `package-lock.json` in git, so its checks install the versions named there with `npm ci`. A young release in it no longer stops them.
 
 ## [2.4.1] - 2026-12-23
 
